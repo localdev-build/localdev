@@ -1,0 +1,146 @@
+package main
+
+// test based on https://github.com/piotrbelina/code-for-blog/blob/main/zerolog-traceid/main.go
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/PeterBocan/localdev/tests/scaffolding"
+
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/hlog"
+	"github.com/rs/zerolog/log"
+)
+
+const name = "demo"
+
+var (
+	tracer  = otel.Tracer(name)
+	meter   = otel.Meter(name)
+	counter metric.Int64Counter
+)
+
+func init() {
+	c, err := meter.Int64Counter("counter", metric.WithDescription("counter metric description"), metric.WithUnit(""))
+	if err != nil {
+		panic(err)
+	}
+	counter = c
+}
+
+func tickerExample() {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		<-ticker.C
+		log.Info().Msg("bla bla bla")
+		counter.Add(context.Background(), 1)
+	}
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	shutdown, err := scaffolding.SetupOtlpOTelSDK(ctx)
+	if err != nil {
+		log.Panic().Err(err).Msg("could not setup Otel")
+	}
+	defer func() {
+		err = errors.Join(err, shutdown(context.Background()))
+	}()
+
+	srv := &http.Server{
+		Addr:         ":10001",
+		BaseContext:  func(l net.Listener) context.Context { return ctx },
+		ReadTimeout:  time.Second,
+		WriteTimeout: time.Second,
+		Handler:      demoHTTPHandler(),
+	}
+
+	go tickerExample()
+
+	srvErr := make(chan error, 1)
+	go func() {
+		log.Info().Msg("listening on port 10001")
+		srvErr <- srv.ListenAndServe()
+	}()
+
+	select {
+	case err = <-srvErr:
+		return
+	case <-ctx.Done():
+		stop()
+	}
+
+	srv.Shutdown(context.Background())
+}
+
+func testHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, span := tracer.Start(r.Context(), "roll")
+	log.Info().Ctx(ctx).Msg("hello from the http handler")
+	defer span.End()
+}
+
+func demoHTTPHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	//
+	handleFunc := func(pattern string, handlerFunc func(http.ResponseWriter, *http.Request)) {
+		handler := otelhttp.WithRouteTag(pattern, http.HandlerFunc(handlerFunc))
+		mux.Handle(pattern, handler)
+	}
+
+	handleFunc("/test", testHandler)
+
+	handler := otelhttp.NewHandler(logger(mux), "/")
+	return handler
+}
+
+func logger(next http.Handler) http.Handler {
+	h := hlog.NewHandler(log.Logger)
+
+	traceAndSpan := traceAndSpanEnricher("trace_id", "span_id")
+
+	return h(traceAndSpan(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r)
+	})))
+}
+
+func traceAndSpanEnricher(traceKey, spanKey string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			spanCtx := trace.SpanFromContext(r.Context()).SpanContext()
+			traceID := spanCtx.TraceID().String()
+			spanID := spanCtx.SpanID().String()
+
+			if traceID != "" {
+				l := zerolog.Ctx(r.Context())
+				l.UpdateContext(func(c zerolog.Context) zerolog.Context {
+					return c.Str(traceKey, traceID)
+				})
+			}
+
+			if spanID != "" {
+				l := zerolog.Ctx(r.Context())
+				l.UpdateContext(func(c zerolog.Context) zerolog.Context {
+					return c.Str(spanKey, spanID)
+				})
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}

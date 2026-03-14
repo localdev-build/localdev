@@ -1,0 +1,51 @@
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: localhost:4998
+      http:
+        endpoint: localhost:4999
+
+processors:
+  batch:
+
+exporters:
+  debug:
+    verbosity: basic 
+  otlp:
+    endpoint: localhost:50000
+    tls:
+      insecure: true
+      insecure_skip_verify: true
+
+service:
+  # OTel internal metrics and logs are reconsumed by the same collector for the ease of use. 
+  telemetry:
+    metrics:
+      readers:
+        - periodic:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: localhost:4999
+    # logs:
+    #   processors:
+    #     - batch:
+    #         exporter:
+    #           otlp:
+    #             protocol: http/protobuf
+    #             endpoint: localhost:4999
+
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp, debug]
+    logs:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [otlp, debug]

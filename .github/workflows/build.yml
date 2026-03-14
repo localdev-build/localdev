@@ -1,0 +1,118 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build
+          path: build/
+
+  test:
+    name: Test Backend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: go test ./...
+
+  backend:
+    name: Build Backend (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    needs: [frontend, test]
+    strategy:
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: build
+          path: build/
+
+      - name: Otel Collector Builder version
+        run: |
+          cat ./OTELCOLLECTIOR_VERSION
+          echo "OCB_VERSION=$(cat ./OTELCOLLECTOR_VERSION)" >> $GITHUB_ENV
+
+      - name: Download Otel Collector Builder
+        env:
+          BUILD_OS: ${{ matrix.goos }}
+          BUILD_ARCH: ${{ matrix.goarch }}
+        run: |
+          curl --proto '=https' --tlsv1.2 -fL -o ocb \
+          "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fbuilder%2Fv${{env.OCB_VERSION}}/ocb_${{env.OCB_VERSION}}_${{env.BUILD_OS}}_${{env.BUILD_ARCH}}"
+          chmod +x ocb
+
+      - name: Build Otel Collector binary 
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: ./build-collector.sh
+
+      - name: Build binary
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: go build -o bin/ldev .
+
+      - name: Package and checksum
+        run: |
+          cd bin
+          tar czf ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz ldev localdevcollector
+          sha256sum ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz > ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz.sha256
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ldev-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            bin/ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
+            bin/ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz.sha256

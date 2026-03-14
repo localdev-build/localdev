@@ -1,0 +1,51 @@
+.sidebar-link {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    max-width: 90%;
+    min-height: 4rem;
+    color: #fff;
+    margin: 1rem 0.5rem;
+}
+
+.table-resize-ltr {
+    right: 0;
+}
+
+.table-resize-rtl {
+    left: 0;
+}
+
+.table-is-resizing {
+    background: oklch(0.708 0 0);
+    opacity: 1;
+}
+
+.table-resizer {
+    position: absolute;
+  top: 0;
+  height: 100%;
+  width: 5px;
+  background: oklch(0.708 0 0);
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
+
+.dark .table-is-resizing {
+    background: oklch(0.556 0 0);
+}
+
+.dark .table-resizer {
+    background: oklch(0.556 0 0);
+}
+
+@media (hover: hover) {
+  .table-resizer {
+    opacity: 0;
+  }
+
+  *:hover > .table-resizer {
+    opacity: 1;
+  }
+}
