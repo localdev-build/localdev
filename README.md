@@ -21,8 +21,3 @@ Read and run the `install.sh` script, this downloads a specific version OCB whic
  - https://github.com/open-telemetry/opentelemetry-proto/tree/main/examples
  - https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/pkg/stanza/docs/types/parsers.md
 
-## LICENSE 
-
-Currently, the license is unspecified, and thus the codebase shall be treated as such (I (@PeterBocan) am retaining all the copyrights; no reproduction, distribution, or creating derivates is permitted for now) the repository shall be treated as code-available). These restrictions will be in place until I have made up my mind about licensing.
-
-This is down to the GitHub using publicly accessible repos for its AI training. I don't feel good about the GitHub Copilot situation.
