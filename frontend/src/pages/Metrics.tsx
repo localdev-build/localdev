@@ -250,7 +250,7 @@ export default function MetricsPage() {
     if (selectedMetricsData.length === 0) return [];
 
     // Combine data from all selected metrics
-    const dataMap = new Map<number, any>();
+    const dataMap = new Map<number, {timestamp: number, time: string }>();
 
     selectedMetricsData.forEach((metric) => {
       metric.data.forEach((point) => {

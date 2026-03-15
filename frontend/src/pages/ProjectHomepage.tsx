@@ -37,35 +37,31 @@ import { EnvVariablesEditor } from '@/components/ui/env-variables-editor';
 
 
 export default function ProjectHomepage() {
-    let location = useLocation();
-    const project = useProjectStore();
+    const location = useLocation();
+    const store = useProjectStore();
     const [serviceSearchQuery, setServiceSearchQuery] = useState("");
     const [selectedService, setSelectedService] = useState<string | null>(null);
 
     const binaries: Binary[] = useMemo(() => {
       const result: Binary[] = [];
-      if (project.project.binaries) {
+      if (store.project.binaries) {
         // Handle both Map and plain object (after JSON serialization from persist)
-        if (project.project.binaries instanceof Map) {
-          for (const [name, binary] of project.project.binaries.entries()) {
+
+        if (store.project.binaries instanceof Map) {
+          for (const [name, binary] of store.project.binaries.entries()) {
             // Ensure the binary has a name property set from the Map key
-            result.push(new Binary({
-              ...binary,
-              name: name,
-            }));
+            result.push(new Binary({ ...binary, name: name }));
           }
-        } else if (typeof project.project.binaries === "object") {
-          for (const [name, binary] of Object.entries(project.project.binaries)) {
-            result.push(new Binary({
-              ...(binary as any),
-              name: name,
-            }));
-          }
+        }
+        else if (typeof store.project.binaries === "object") {
+            for (const [name, binary] of Object.entries(store.project.binaries)) {
+              result.push(new Binary({ ...binary as object, name: name }));
+            }
         }
       }
 
       // Add collector as a service if it exists and isn't already in binaries
-      const collectorConfig = project.project.collectorConfig;
+      const collectorConfig = store.project.collectorConfig;
       if (collectorConfig && collectorConfig.arguments) {
         const collectorName = "collector";
         const collectorExists = result.some(b => b.name === collectorName);
@@ -74,14 +70,14 @@ export default function ProjectHomepage() {
             name: collectorName,
             commandLine: collectorConfig.arguments.join(" "),
             binaryPath: collectorConfig.location,
-            environmentVariables: collectorConfig.env,
-            startTime: project.project.startedAt,
+            environment: collectorConfig.env,
+            startTime: store.project.startedAt,
           }));
         }
       }
 
       return result;
-    }, [project.project.binaries, project.project.collectorConfig, project.project.startedAt]);
+    }, [store.project.binaries, store.project.collectorConfig, store.project.startedAt]);
 
     const filteredBinaries = useMemo(() => {
       if (!serviceSearchQuery) return binaries;
@@ -167,9 +163,9 @@ export default function ProjectHomepage() {
                             onBack={() => setSelectedService(null)}
                           />
                       ) : location.pathname === "/project" ? (
-                          <ProjectInformation project={project} binaries={binaries} />
+                          <ProjectInformation project={store} binaries={binaries} />
                       ) : location.pathname === "/project/collector" ? (
-                          <CollectorInformation project={project} />
+                          <CollectorInformation project={store} />
                       ) : (
                           <div></div>
                       )}
@@ -187,22 +183,16 @@ function ServiceDetails({ service, binaries, onBack }: { service: string; binari
 
   // Convert environment variables to Map for the editor
   const initialEnvMap = useMemo(() => {
-    if (!binary) return new Map<string, string>();
-    if (binary.environmentVariables instanceof Map) {
-      return new Map(binary.environmentVariables);
+    if (!binary) {
+      return new Map<string, string>();
     }
-    if (binary.environmentVariables && typeof binary.environmentVariables === "object") {
-      return new Map(Object.entries(binary.environmentVariables).map(([k, v]) => [k, String(v)]));
-    }
-    return new Map<string, string>();
+    return binary.environment;
   }, [binary]);
 
   const [envVariables, setEnvVariables] = useState<Map<string, string>>(initialEnvMap);
 
   // Update local state when binary changes
-  useEffect(() => {
-    setEnvVariables(initialEnvMap);
-  }, [initialEnvMap]);
+  useEffect(() => { setEnvVariables(initialEnvMap); }, [initialEnvMap]);
 
   const handleEnvChange = (newEnv: Map<string, string>) => {
     setEnvVariables(newEnv);
@@ -409,14 +399,14 @@ function CollectorInformation({ project }: { project: ProjectState }) {
 function ServiceCard({ binary }: { binary: Binary }) {
   // Convert environment variables to Map for the editor
   const initialEnvMap = useMemo(() => {
-    if (binary.environmentVariables instanceof Map) {
-      return new Map(binary.environmentVariables);
+    if (binary.environment instanceof Map) {
+      return new Map(binary.environment);
     }
-    if (binary.environmentVariables && typeof binary.environmentVariables === "object") {
-      return new Map(Object.entries(binary.environmentVariables).map(([k, v]) => [k, String(v)]));
+    if (binary.environment && typeof binary.environment === "object") {
+      return new Map(Object.entries(binary.environment).map(([k, v]) => [k, String(v)]));
     }
     return new Map<string, string>();
-  }, [binary.environmentVariables]);
+  }, [binary.environment]);
 
   const [envVariables, setEnvVariables] = useState<Map<string, string>>(initialEnvMap);
 

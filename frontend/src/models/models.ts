@@ -3,9 +3,10 @@ export class Binary {
   commandLine!: string;
   startTime!: Date;
   binaryPath!: string;
-  environmentVariables?: Map<string, string>;
+  environment!: Map<string, string>;
 
-  constructor(data: Partial<Binary>) {
+  constructor(data: Partial<Binary>) {    
+    this.environment = new Map<string, string>();
     Object.assign(this, data);
   }
 }
@@ -27,6 +28,10 @@ export class Project {
   binaries!: Map<string, Binary>;
   collectorConfig?: CollectorConfig;
   constructor(data: Partial<Project>) {
+    this.startedAt = new Date();
+    this.binaries = new Map<string, Binary>();
+    this.collectorConfig = new CollectorConfig({});
+
     Object.assign(this, data);
   }
 }

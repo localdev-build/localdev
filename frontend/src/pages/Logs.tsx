@@ -301,22 +301,6 @@ export default function LogsPage() {
 
   const columnDefinitionsMemo = useMemo(() => columns, []);
 
-  const logStats = useMemo(() => {
-    const stats = {
-      total: logs.length,
-      error: 0,
-      warn: 0,
-      info: 0,
-    };
-    logs.forEach((log) => {
-      const level = log.level.toLowerCase();
-      if (level === "error" || level === "fatal") stats.error++;
-      else if (level === "warn") stats.warn++;
-      else if (level === "info") stats.info++;
-    });
-    return stats;
-  }, [logs]);
-
   return (
     <ToolSidebarProvider>
       <div className="flex flex-col w-full h-screen">
@@ -324,22 +308,6 @@ export default function LogsPage() {
         <div className="flex flex-row items-center gap-3 h-16 px-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
           <ToolSidebarTrigger />
           <h1 className="text-xl font-semibold">Logs</h1>
-
-          {/* Stats */}
-          <div className="flex items-center gap-4 ml-4">
-            {logStats.error > 0 && (
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-muted-foreground">Errors:</span>
-                <span className="font-semibold text-red-600">{logStats.error}</span>
-              </div>
-            )}
-            {logStats.warn > 0 && (
-              <div className="flex items-center gap-2 text-sm">
-                <span className="text-muted-foreground">Warnings:</span>
-                <span className="font-semibold text-yellow-600">{logStats.warn}</span>
-              </div>
-            )}
-          </div>
 
           <div className="flex-1" />
 

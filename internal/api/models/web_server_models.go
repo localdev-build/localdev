@@ -23,7 +23,7 @@ type ProjectResponse struct {
 }
 
 type BinarySpec struct {
-	Command     string            `json:"command"`
+	CommandLine string            `json:"command"`
 	Environment map[string]string `json:"environment,omitempty"`
 }
 

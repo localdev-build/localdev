@@ -24,12 +24,7 @@ import {
 export default function HomePage() {
   const navigate = useNavigate();
   const project = useProjectStore((state) => state.project);
-  const loadProject = useProjectStore((state) => state.load);
   const [binariesArray, setBinariesArray] = useState<Array<{ name: string; binary: Binary }>>([]);
-
-  useEffect(() => {
-    loadProject();
-  }, [loadProject]);
 
   useEffect(() => {
     if (project?.binaries) {

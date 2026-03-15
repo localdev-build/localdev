@@ -139,7 +139,7 @@ func (s *WebServer) GetProjectInfo(writer http.ResponseWriter, _ *http.Request) 
 	binaries := map[string]apimodels.BinarySpec{}
 	for name, spec := range project.ServiceSpecs() {
 		binaries[name] = apimodels.BinarySpec{
-			Command:     spec.Command,
+			CommandLine: spec.Command,
 			Environment: spec.Environment,
 		}
 	}

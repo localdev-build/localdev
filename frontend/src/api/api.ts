@@ -2,48 +2,12 @@ import { Project, CollectorConfig, Log } from "../models/models";
 
 const BACKEND_DOMAIN = "http://localhost:2345";
 
-export async function GetCollector(): Promise<CollectorConfig> {
-  const data = await call<any>("/api/project/collector");
-
-  // Convert env from plain object to Map
-  const envMap = data.env ? new Map(Object.entries(data.env)) : new Map();
-
-  return new CollectorConfig({
-    location: data.location,
-    arguments: data.arguments,
-    logFile: data.log_file,
-    env: envMap,
-    status: data.status,
-  });
+export async function GetCollector(): Promise<CollectorConfig | APIError> {
+  return await call("/api/project/collector", CollectorConfig);
 }
 
-export async function GetProject(): Promise<Project> {
-  const data = await call<any>("/api/project/info");
-
-  // Convert plain object to Map for binaries
-  const binariesMap = new Map<string, any>();
-  if (data.binaries) {
-    Object.entries(data.binaries).forEach(([key, value]: [string, any]) => {
-      // Map backend field names to frontend model field names
-      // Backend: command, environment
-      // Frontend: commandLine, environmentVariables
-      const binary = {
-        name: key,
-        commandLine: value.command,
-        environmentVariables: value.environment
-          ? new Map(Object.entries(value.environment))
-          : undefined,
-      };
-      binariesMap.set(key, binary);
-    });
-  }
-
-  const project = new Project({
-    startedAt: data.startAt,
-    binaries: binariesMap,
-  });
-
-  return project;
+export async function GetProject(): Promise<Project | APIError> {
+  return await call("/api/project/info", Project);
 }
 
 export class ListLogsOpts {
@@ -66,7 +30,11 @@ export class ListLogsResponse {
   logs!: Log[];
 }
 
-export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse> {
+export class APIError {
+  message!: string;
+}
+
+export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse | APIError> {
   let query = "";
   if (!opts.empty()) {
     const params = new URLSearchParams();
@@ -80,28 +48,19 @@ export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse> {
   }
 
   const url = `/api/project/logs${query}`;
-  const data = await call<any>(url);
-
-  // Convert log attributes from plain objects to Maps
-  if (data.logs) {
-    data.logs = data.logs.map((log: any) => {
-      if (log.attributes) {
-        log.attributes = new Map(Object.entries(log.attributes));
-      }
-      return log;
-    });
-  }
-
-  return data as ListLogsResponse;
+  const result = await call(url, ListLogsResponse);
+  return Promise.resolve(result);
 }
 
-async function call<T>(path: string, opts = { method: "GET" }): Promise<T> {
+async function call<T>(path: string, obj: new(data: Partial<T>) => T, opts = { method: "GET" }): Promise<T | APIError>  {
   const response = await fetch(`${BACKEND_DOMAIN}${path}`, opts);
-  // console.debug(response.status);
+  
   if (!response.ok) {
     console.debug(response.body);
-    throw new Error("could not call the API endpoint: " + response.statusText);
+    return Promise.resolve((await response.json()) as APIError);
   }
 
-  return (await response.json()) as T;
+  const result = (await response.json()) as T;
+  let newObj = new obj({});
+  return Promise.resolve(Object.assign(newObj, result));
 }
