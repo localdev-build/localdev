@@ -15,6 +15,10 @@ The development requires a few steps. The first one is to install an OpenTelemet
 to generate the default `localdevcollector`. The same collector is then distributed with the localdev. 
 Read and run the `install.sh` script, this downloads a specific version OCB which works with Localdev.
 
+## Code of Conduct
+
+Please adhere to the Code of Conduct as outlined in the [CODE OF CONDUCT](./CODE_OF_CONDUCT.md). 
+
 ### Extra Third-Party Documentation
 
  - https://github.com/open-telemetry/opentelemetry-go-contrib/tree/main/bridges
