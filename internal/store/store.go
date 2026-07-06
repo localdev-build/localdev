@@ -206,7 +206,7 @@ func (s *Store) Logs() iter.Seq[models.Log] {
 
 // LogCount returns the count stored in the logs.
 func (s *Store) LogCount() int {
-	return int(s.logs.count)
+	return int(s.logs.Count())
 }
 
 // Metrics returns an iterator over the resource metrics in the time descending order.
@@ -251,35 +251,34 @@ const (
 )
 
 // All returns an iterator over the elements of the RingBuffer in the descending order
-// (from the newest to the latest).
+// (from the newest to the latest). The elements are snapshotted under lock at call time,
+// so the iterator is safe to use even while the buffer is concurrently appended to.
 func (b *RingBuffer[T]) All(order ReturnOrder) iter.Seq[T] {
 	b.mut.RLock()
+	defer b.mut.RUnlock()
+
 	l := uint(len(b.elements))
 	count := b.count
 	oldest := uint(0)
 	if count == l {
 		oldest = b.head
 	}
-	b.mut.RUnlock()
 
-	if count == 0 {
-		return func(yield func(T) bool) {}
-	}
-
+	snapshot := make([]T, count)
 	if order == AscendingOrder {
-		return func(yield func(T) bool) {
-			for i, c := oldest, uint(0); c < count; i, c = (i+1)%l, c+1 {
-				if !yield(b.elements[i]) {
-					return
-				}
-			}
+		for i, c := oldest, uint(0); c < count; i, c = (i+1)%l, c+1 {
+			snapshot[c] = b.elements[i]
+		}
+	} else {
+		newest := (oldest + count - 1) % l
+		for i, c := newest, uint(0); c < count; i, c = (i+l-1)%l, c+1 {
+			snapshot[c] = b.elements[i]
 		}
 	}
 
-	newest := (oldest + count - 1) % l
 	return func(yield func(T) bool) {
-		for i, c := newest, uint(0); c < count; i, c = (i+l-1)%l, c+1 {
-			if !yield(b.elements[i]) {
+		for _, el := range snapshot {
+			if !yield(el) {
 				return
 			}
 		}
@@ -306,11 +305,14 @@ func (b *RingBuffer[T]) Append(element T) {
 
 // Count returns the number of elements in a ring buffer, or the
 func (b *RingBuffer[T]) Count() uint {
+	b.mut.RLock()
+	defer b.mut.RUnlock()
 	return b.count
 }
 
 // Full returns true if the count is the length of the ring buffer.
 func (b *RingBuffer[T]) Full() bool {
-	/// NOTE: this does not look like a good idea. Remove/rework this.
+	b.mut.RLock()
+	defer b.mut.RUnlock()
 	return b.count == uint(len(b.elements))
 }
