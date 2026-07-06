@@ -119,15 +119,17 @@ export default function ProjectHomepage() {
     return (
         <ToolSidebarProvider>
         <div className="flex flex-col w-full h-screen">
-            <div className="flex flex-row h-16 p-2 w-full items-center border-b">
-                <ToolSidebarTrigger />
-                <h1 className="text-lg w-full font-semibold">Project Configuration</h1>
-            </div>
+            <PageHeader title="Project Configuration" leading={<ToolSidebarTrigger />} />
             <div className="flex flex-row flex-1 overflow-hidden">
             <ToolSidebar className="relative">
                 <ToolSidebarContent>
                     <ToolSidebarGroup>
-                        <ToolSidebarGroupLabel>Navigation</ToolSidebarGroupLabel>
+                        <ToolSidebarGroupLabel>
+                          <div className="flex items-center gap-2">
+                            <Compass className="h-3.5 w-3.5" />
+                            Navigation
+                          </div>
+                        </ToolSidebarGroupLabel>
                         <ToolSidebarGroupContent>
                             <div className="flex flex-col pl-2 py-2">
                                 <div className="flex flex-row flex-1 mt-2 gap-2">
@@ -146,7 +148,12 @@ export default function ProjectHomepage() {
                             </ToolSidebarGroupContent>
                         </ToolSidebarGroup>
                     <ToolSidebarGroup>
-                        <ToolSidebarGroupLabel>Services ({binaries.length})</ToolSidebarGroupLabel>
+                        <ToolSidebarGroupLabel>
+                          <div className="flex items-center gap-2">
+                            <Server className="h-3.5 w-3.5" />
+                            Services ({binaries.length})
+                          </div>
+                        </ToolSidebarGroupLabel>
                         <ToolSidebarGroupContent>
                             <div className="flex flex-col pl-2 py-2">
                                 <div className="gap-2">

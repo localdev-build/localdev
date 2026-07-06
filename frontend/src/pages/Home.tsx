@@ -8,8 +8,12 @@ import {
   CardTitle
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
 import { useProjectStore } from "@/stores/projectStore";
 import { Binary } from "@/models/models";
+import { STATUS_TONES } from "@/lib/status";
 import {
   Activity,
   PlayCircle,
@@ -24,6 +28,7 @@ import {
 export default function HomePage() {
   const navigate = useNavigate();
   const project = useProjectStore((state) => state.project);
+  const loading = useProjectStore((state) => state.loading);
   const [binariesArray, setBinariesArray] = useState<Array<{ name: string; binary: Binary }>>([]);
 
   useEffect(() => {
@@ -41,27 +46,41 @@ export default function HomePage() {
     ? formatUptime(new Date().getTime() - new Date(project.startedAt).getTime())
     : "N/A";
 
-  return (
-    <div className="flex flex-col w-full min-h-screen bg-background">
-      <div className="flex flex-col gap-6 p-8">
-        {/* Header */}
-        <div className="flex flex-col gap-2">
-          <h1 className="text-4xl font-bold tracking-tight">Local Development Dashboard</h1>
-          <p className="text-muted-foreground text-lg">
-            Monitor and manage your local development environment
-          </p>
-        </div>
+  const showSkeleton = loading && binariesArray.length === 0;
 
+  return (
+    <div className="flex flex-col w-full h-screen">
+      <PageHeader title="Dashboard" />
+      <div className="flex-1 overflow-auto">
+      <div className="flex flex-col gap-6 p-6">
         {/* Project Status Overview */}
+        {showSkeleton ? (
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {[0, 1, 2].map((i) => (
+              <Card key={i}>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                  <Skeleton className="h-4 w-28" />
+                  <Skeleton className="h-9 w-9 rounded-lg" />
+                </CardHeader>
+                <CardContent>
+                  <Skeleton className="h-9 w-16 mb-2" />
+                  <Skeleton className="h-3 w-24" />
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Running Services</CardTitle>
-              <Activity className="h-4 w-4 text-muted-foreground" />
+              <CardTitle className="text-sm font-medium text-muted-foreground">Running Services</CardTitle>
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Activity className="h-4 w-4 text-primary" />
+              </div>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{runningBinaries}</div>
-              <p className="text-xs text-muted-foreground">
+              <div className="text-3xl font-bold tracking-tight">{runningBinaries}</div>
+              <p className="text-xs text-muted-foreground mt-1">
                 {runningBinaries === 0 ? "No services running" : "Active services"}
               </p>
             </CardContent>
@@ -69,12 +88,14 @@ export default function HomePage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">Project Uptime</CardTitle>
-              <Clock className="h-4 w-4 text-muted-foreground" />
+              <CardTitle className="text-sm font-medium text-muted-foreground">Project Uptime</CardTitle>
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
+                <Clock className="h-4 w-4 text-primary" />
+              </div>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold">{projectUptime}</div>
-              <p className="text-xs text-muted-foreground">
+              <div className="text-3xl font-bold tracking-tight">{projectUptime}</div>
+              <p className="text-xs text-muted-foreground mt-1">
                 {project?.startedAt ? `Since ${new Date(project.startedAt).toLocaleTimeString()}` : "Not started"}
               </p>
             </CardContent>
@@ -82,14 +103,20 @@ export default function HomePage() {
 
           <Card>
             <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium">System Status</CardTitle>
-              <ServerCog className="h-4 w-4 text-muted-foreground" />
+              <CardTitle className="text-sm font-medium text-muted-foreground">System Status</CardTitle>
+              <div
+                className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+                  runningBinaries > 0 ? STATUS_TONES.emerald.pill : "bg-muted text-muted-foreground"
+                }`}
+              >
+                <ServerCog className="h-4 w-4" />
+              </div>
             </CardHeader>
             <CardContent>
-              <div className="text-2xl font-bold flex items-center gap-2">
+              <div className="text-3xl font-bold tracking-tight flex items-center gap-2">
                 {runningBinaries > 0 ? (
                   <>
-                    <CheckCircle2 className="h-6 w-6 text-green-500" />
+                    <CheckCircle2 className={`h-6 w-6 ${STATUS_TONES.emerald.text}`} />
                     Healthy
                   </>
                 ) : (
@@ -99,12 +126,13 @@ export default function HomePage() {
                   </>
                 )}
               </div>
-              <p className="text-xs text-muted-foreground">
-                All services operational
+              <p className="text-xs text-muted-foreground mt-1">
+                {runningBinaries > 0 ? "All services operational" : "Waiting for services"}
               </p>
             </CardContent>
           </Card>
         </div>
+        )}
 
         {/* Quick Actions */}
         <Card>
@@ -184,15 +212,27 @@ export default function HomePage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {binariesArray.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-8 text-center">
-                <PlayCircle className="h-12 w-12 text-muted-foreground mb-4" />
-                <h3 className="text-lg font-semibold mb-2">No Services Running</h3>
-                <p className="text-sm text-muted-foreground max-w-md">
-                  Start your development services to see them listed here.
-                  Services will appear automatically once they begin running.
-                </p>
+            {showSkeleton ? (
+              <div className="space-y-3">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex items-center justify-between p-4 border rounded-lg">
+                    <div className="flex items-center gap-3">
+                      <Skeleton className="h-2 w-2 rounded-full" />
+                      <div className="flex flex-col gap-1.5">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-3 w-48" />
+                      </div>
+                    </div>
+                    <Skeleton className="h-4 w-24" />
+                  </div>
+                ))}
               </div>
+            ) : binariesArray.length === 0 ? (
+              <EmptyState
+                icon={PlayCircle}
+                title="No Services Running"
+                description="Start your development services to see them listed here. Services will appear automatically once they begin running."
+              />
             ) : (
               <div className="space-y-3">
                 {binariesArray.map(({ name, binary }) => (
@@ -201,7 +241,7 @@ export default function HomePage() {
                     className="flex items-center justify-between p-4 border rounded-lg hover:bg-accent/50 transition-colors"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="h-2 w-2 rounded-full bg-green-500 animate-pulse" />
+                      <div className={`h-2 w-2 rounded-full ${STATUS_TONES.emerald.dot} animate-pulse`} />
                       <div className="flex flex-col gap-1">
                         <span className="font-medium">{name}</span>
                         <span className="text-xs font-mono text-muted-foreground">
@@ -224,6 +264,7 @@ export default function HomePage() {
             )}
           </CardContent>
         </Card>
+      </div>
       </div>
     </div>
   );
