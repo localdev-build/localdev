@@ -52,7 +52,7 @@ export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse | A
   return Promise.resolve(result);
 }
 
-async function call<T>(path: string, obj: new(data: Partial<T>) => T, opts = { method: "GET" }): Promise<T | APIError>  {
+async function call<T extends object>(path: string, obj: new(data: Partial<T>) => T, opts = { method: "GET" }): Promise<T | APIError>  {
   const response = await fetch(`${BACKEND_DOMAIN}${path}`, opts);
   
   if (!response.ok) {
@@ -61,6 +61,6 @@ async function call<T>(path: string, obj: new(data: Partial<T>) => T, opts = { m
   }
 
   const result = (await response.json()) as T;
-  let newObj = new obj({});
-  return Promise.resolve(Object.assign(newObj, result));
+  const newObj = new obj({});
+  return Promise.resolve(Object.assign(newObj as object, result as object) as T);
 }
