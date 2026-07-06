@@ -29,10 +29,10 @@ func TestRingBufferIteratorIteratesThroughAllElements(t *testing.T) {
 		rb.Append(i + 1)
 	}
 
-	c := int(1)
+	c := int(10)
 	for el := range rb.All(DescendingOrder) {
 		assert.Equal(t, c, el)
-		c++
+		c--
 	}
 }
 
@@ -43,9 +43,9 @@ func TestRingBufferIteratorIteratesThroughAllElementsLoopingBack(t *testing.T) {
 		rb.Append(i + 1)
 	}
 
-	c := int(1)
+	c := int(15)
 	for el := range rb.All(DescendingOrder) {
 		assert.Equal(t, c, el)
-		c = (c + 1) % 10
+		c--
 	}
 }

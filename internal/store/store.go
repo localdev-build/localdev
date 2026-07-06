@@ -253,10 +253,22 @@ const (
 // All returns an iterator over the elements of the RingBuffer in the descending order
 // (from the newest to the latest).
 func (b *RingBuffer[T]) All(order ReturnOrder) iter.Seq[T] {
+	b.mut.RLock()
+	l := uint(len(b.elements))
+	count := b.count
+	oldest := uint(0)
+	if count == l {
+		oldest = b.head
+	}
+	b.mut.RUnlock()
+
+	if count == 0 {
+		return func(yield func(T) bool) {}
+	}
+
 	if order == AscendingOrder {
 		return func(yield func(T) bool) {
-			head := b.head + 1
-			for i := head; i < b.count; i++ {
+			for i, c := oldest, uint(0); c < count; i, c = (i+1)%l, c+1 {
 				if !yield(b.elements[i]) {
 					return
 				}
@@ -264,11 +276,9 @@ func (b *RingBuffer[T]) All(order ReturnOrder) iter.Seq[T] {
 		}
 	}
 
+	newest := (oldest + count - 1) % l
 	return func(yield func(T) bool) {
-		head := b.head
-		l := uint(len(b.elements))
-		for i, c := head, uint(0); c != b.count; i, c = ((i - 1) % l), c+1 {
-
+		for i, c := newest, uint(0); c < count; i, c = (i+l-1)%l, c+1 {
 			if !yield(b.elements[i]) {
 				return
 			}
@@ -286,12 +296,11 @@ func NewRingBuffer[T any](size uint) *RingBuffer[T] {
 func (b *RingBuffer[T]) Append(element T) {
 	b.mut.Lock()
 	defer b.mut.Unlock()
+	l := uint(len(b.elements))
 	b.elements[b.head] = element // overwrite the existing element
-	b.head += 1
-	b.count += 1
-	if b.head >= uint(len(b.elements)) {
-		b.head = 0
-		b.count = uint(len(b.elements))
+	b.head = (b.head + 1) % l
+	if b.count < l {
+		b.count++
 	}
 }
 
