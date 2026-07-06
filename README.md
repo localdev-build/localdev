@@ -25,3 +25,4 @@ Please adhere to the Code of Conduct as outlined in the [CODE OF CONDUCT](./CODE
  - https://github.com/open-telemetry/opentelemetry-proto/tree/main/examples
  - https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/pkg/stanza/docs/types/parsers.md
 
+Installing of OpenTelemetry Collector Builder (O)
