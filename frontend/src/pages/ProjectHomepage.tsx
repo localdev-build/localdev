@@ -30,10 +30,41 @@ import {
   TableCell,
   TableRow,
 } from "@/components/ui/table"
-import { Server, Database, CheckCircle, XCircle, AlertCircle, ArrowLeft, FileText } from "lucide-react"
+import { Server, Database, CheckCircle, XCircle, AlertCircle, ArrowLeft, FileText, Compass } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Binary } from '@/models/models';
+import { Binary, type CollectorConfig } from '@/models/models';
 import { EnvVariablesEditor } from '@/components/ui/env-variables-editor';
+import { Pill } from '@/components/ui/pill';
+import { PageHeader } from '@/components/page-header';
+import type { StatusTone } from '@/lib/status';
+
+function getCollectorStatusTone(status: CollectorConfig["status"] | undefined): StatusTone {
+  switch (status) {
+    case "running":
+      return "emerald";
+    case "crashed":
+      return "orange";
+    case "stopped":
+    default:
+      return "red";
+  }
+}
+
+function CollectorStatusPill({ status }: { status: CollectorConfig["status"] | undefined }) {
+  if (!status) {
+    return <span className="text-muted-foreground">Unknown</span>;
+  }
+
+  const Icon = status === "running" ? CheckCircle : status === "crashed" ? AlertCircle : XCircle;
+  const label = status.charAt(0).toUpperCase() + status.slice(1);
+
+  return (
+    <Pill tone={getCollectorStatusTone(status)}>
+      <Icon className="h-3.5 w-3.5" />
+      {label}
+    </Pill>
+  );
+}
 
 
 export default function ProjectHomepage() {
@@ -155,7 +186,7 @@ export default function ProjectHomepage() {
                 </ToolSidebar>
                 <div className="flex-1 overflow-hidden">
                   <ScrollArea className="h-full">
-                  <div className="flex flex-col gap-6 p-6">
+                  <div className="flex flex-col gap-4 p-4">
                       { selectedService ? (
                           <ServiceDetails
                             service={selectedService}
@@ -298,26 +329,7 @@ function CollectorInformation({ project }: { project: ProjectState }) {
             {collectorConfig?.status && (
               <div>
                 <h3 className="text-sm font-semibold text-muted-foreground mb-2">Status</h3>
-                <div className="flex items-center gap-2">
-                  {collectorConfig.status === "running" && (
-                    <>
-                      <CheckCircle className="h-4 w-4 text-green-500" />
-                      <span className="text-green-500">Running</span>
-                    </>
-                  )}
-                  {collectorConfig.status === "stopped" && (
-                    <>
-                      <XCircle className="h-4 w-4 text-red-500" />
-                      <span className="text-red-500">Stopped</span>
-                    </>
-                  )}
-                  {collectorConfig.status === "crashed" && (
-                    <>
-                      <AlertCircle className="h-4 w-4 text-orange-500" />
-                      <span className="text-orange-500">Crashed</span>
-                    </>
-                  )}
-                </div>
+                <CollectorStatusPill status={collectorConfig.status} />
               </div>
             )}
 
@@ -497,29 +509,7 @@ function ProjectInformation({ project, binaries }: { project: ProjectState; bina
               <TableRow>
                 <TableCell className="font-medium">Collector Status</TableCell>
                 <TableCell>
-                  <div className="flex items-center gap-2">
-                    {collectorConfig?.status === "running" && (
-                      <>
-                        <CheckCircle className="h-4 w-4 text-green-500" />
-                        <span className="text-green-500">Running</span>
-                      </>
-                    )}
-                    {collectorConfig?.status === "stopped" && (
-                      <>
-                        <XCircle className="h-4 w-4 text-red-500" />
-                        <span className="text-red-500">Stopped</span>
-                      </>
-                    )}
-                    {collectorConfig?.status === "crashed" && (
-                      <>
-                        <AlertCircle className="h-4 w-4 text-orange-500" />
-                        <span className="text-orange-500">Crashed</span>
-                      </>
-                    )}
-                    {!collectorConfig?.status && (
-                      <span className="text-muted-foreground">Unknown</span>
-                    )}
-                  </div>
+                  <CollectorStatusPill status={collectorConfig?.status} />
                 </TableCell>
               </TableRow>
             </TableBody>

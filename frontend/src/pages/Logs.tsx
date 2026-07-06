@@ -44,21 +44,20 @@ import { useEffect, useMemo, useState } from "react";
 import { Log } from "@/models/models";
 import { ListLogs, ListLogsOpts } from "@/api/api";
 
-function getLogLevelColor(level: string): string {
+function getLogLevelTone(level: string): StatusTone {
   switch (level.toLowerCase()) {
     case "error":
     case "fatal":
-      return "text-red-600 bg-red-50 dark:bg-red-950/30 dark:text-red-400";
+      return "red";
     case "warn":
-      return "text-yellow-600 bg-yellow-50 dark:bg-yellow-950/30 dark:text-yellow-400";
+      return "yellow";
     case "info":
-      return "text-blue-600 bg-blue-50 dark:bg-blue-950/30 dark:text-blue-400";
+      return "blue";
     case "debug":
-      return "text-purple-600 bg-purple-50 dark:bg-purple-950/30 dark:text-purple-400";
+      return "purple";
     case "trace":
-      return "text-gray-600 bg-gray-50 dark:bg-gray-950/30 dark:text-gray-400";
     default:
-      return "text-gray-600 bg-gray-50 dark:bg-gray-950/30 dark:text-gray-400";
+      return "gray";
   }
 }
 
@@ -92,11 +91,9 @@ const columns: ColumnDef<Log>[] = [
     cell: ({ row }) => {
       const level = row.getValue("level") as string;
       return (
-        <span
-          className={`inline-flex items-center px-2 py-1 rounded-md text-xs font-medium uppercase ${getLogLevelColor(level)}`}
-        >
+        <Pill tone={getLogLevelTone(level)} className="uppercase">
           {level}
-        </span>
+        </Pill>
       );
     },
   },
@@ -483,7 +480,7 @@ export default function LogsPage() {
 
         {/* Log Detail Drawer */}
         <Drawer open={drawerOpen} onOpenChange={setDrawerOpen} direction="right">
-          <DrawerContent>
+          <DrawerContent className="sm:min-w-2xl">
             <div className="flex flex-col h-full">
               <DrawerHeader className="border-b">
                 <div className="flex items-center justify-between">
@@ -511,11 +508,9 @@ export default function LogsPage() {
                     {/* Level */}
                     <div>
                       <h3 className="text-sm font-semibold text-muted-foreground mb-2">Level</h3>
-                      <span
-                        className={`inline-flex items-center px-3 py-1.5 rounded-md text-sm font-medium uppercase ${getLogLevelColor(selectedLog.level)}`}
-                      >
+                      <Pill tone={getLogLevelTone(selectedLog.level)} size="md" className="uppercase">
                         {selectedLog.level}
-                      </span>
+                      </Pill>
                     </div>
 
                     {/* Timestamp */}
