@@ -1,0 +1,11 @@
+env:
+    SHARED_ENV: random_value
+services:
+    one:
+        command: ./one/main
+        env:
+            API_PORT: "10001" 
+    two:
+        command: ./two/main
+        env:
+            API_PORT: "10002"
