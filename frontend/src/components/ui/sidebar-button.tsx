@@ -18,7 +18,7 @@ const buttonVariants = cva(
         secondary:
           "bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80",
         ghost:
-          "hover:bg-accent hover:text-accent-foreground dark:hover:bg-red-500/50",
+          "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
@@ -49,8 +49,15 @@ function SidebarButton({
   return (
     <NavLink
       data-slot="button"
-      className={cn(buttonVariants({ variant, size, className }))}
       to={to}
+      className={({ isActive }) =>
+        cn(
+          buttonVariants({ variant, size }),
+          isActive &&
+            "bg-sidebar-primary text-sidebar-primary-foreground hover:bg-sidebar-primary/90 hover:text-sidebar-primary-foreground",
+          className
+        )
+      }
       {...props}
     />
   )
