@@ -42,6 +42,8 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import { useProjectStore } from "@/stores/projectStore";
+import { PageHeader } from "@/components/page-header";
+import { EmptyState } from "@/components/ui/empty-state";
 
 // Mock metric types
 interface MetricData {
@@ -250,17 +252,19 @@ export default function MetricsPage() {
     if (selectedMetricsData.length === 0) return [];
 
     // Combine data from all selected metrics
-    const dataMap = new Map<number, {timestamp: number, time: string }>();
+    type ChartPoint = { timestamp: number; time: string } & Record<string, number | string>;
+    const dataMap = new Map<number, ChartPoint>();
 
     selectedMetricsData.forEach((metric) => {
       metric.data.forEach((point) => {
-        if (!dataMap.has(point.timestamp)) {
-          dataMap.set(point.timestamp, {
+        let entry = dataMap.get(point.timestamp);
+        if (!entry) {
+          entry = {
             timestamp: point.timestamp,
             time: new Date(point.timestamp).toLocaleTimeString(),
-          });
+          };
+          dataMap.set(point.timestamp, entry);
         }
-        const entry = dataMap.get(point.timestamp);
         entry[`${metric.name} (${metric.service})`] = point.value;
       });
     });
@@ -297,33 +301,24 @@ export default function MetricsPage() {
   return (
     <ToolSidebarProvider>
       <div className="flex flex-col w-full h-screen">
-        {/* Header */}
-        <div className="flex flex-row items-center gap-3 h-16 px-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-          <ToolSidebarTrigger />
-          <h1 className="text-xl font-semibold">Metrics</h1>
-
-          <div className="flex-1" />
-
-          {/* Controls */}
-          <div className="flex items-center gap-2">
-            <Select
-              onValueChange={setTimeRange}
-              defaultValue={timeRange}
-            >
-              <SelectTrigger className="w-[140px]">
-                <SelectValue placeholder="Time range" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="15">Last 15 min</SelectItem>
-                <SelectItem value="30">Last 30 min</SelectItem>
-                <SelectItem value="60">Last 1 hour</SelectItem>
-                <SelectItem value="180">Last 3 hours</SelectItem>
-                <SelectItem value="360">Last 6 hours</SelectItem>
-                <SelectItem value="1440">Last 24 hours</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <PageHeader title="Metrics" leading={<ToolSidebarTrigger />}>
+          <Select
+            onValueChange={setTimeRange}
+            defaultValue={timeRange}
+          >
+            <SelectTrigger className="w-[140px]">
+              <SelectValue placeholder="Time range" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="15">Last 15 min</SelectItem>
+              <SelectItem value="30">Last 30 min</SelectItem>
+              <SelectItem value="60">Last 1 hour</SelectItem>
+              <SelectItem value="180">Last 3 hours</SelectItem>
+              <SelectItem value="360">Last 6 hours</SelectItem>
+              <SelectItem value="1440">Last 24 hours</SelectItem>
+            </SelectContent>
+          </Select>
+        </PageHeader>
 
         {/* Main Content */}
         <div className="flex flex-row flex-1 overflow-hidden">
@@ -483,13 +478,12 @@ export default function MetricsPage() {
                 </CardHeader>
                 <CardContent className="h-[400px]">
                   {chartData.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full">
-                      <Activity className="h-12 w-12 text-muted-foreground mb-4" />
-                      <h3 className="text-lg font-semibold mb-2">No Metrics Selected</h3>
-                      <p className="text-sm text-muted-foreground text-center max-w-md">
-                        Use the search bar above to find and add metrics to visualize.
-                      </p>
-                    </div>
+                    <EmptyState
+                      className="h-full"
+                      icon={Activity}
+                      title="No Metrics Selected"
+                      description="Use the search bar above to find and add metrics to visualize."
+                    />
                   ) : (
                     <ResponsiveContainer width="100%" height="100%">
                       <LineChart data={chartData}>

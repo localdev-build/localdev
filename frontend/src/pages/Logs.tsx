@@ -37,6 +37,12 @@ import {
   DrawerDescription,
   DrawerClose,
 } from "@/components/ui/drawer";
+import { Pill } from "@/components/ui/pill";
+import { PageHeader } from "@/components/page-header";
+import { TableSkeleton } from "@/components/ui/table-skeleton";
+import { EmptyState } from "@/components/ui/empty-state";
+import { toast } from "sonner";
+import type { StatusTone } from "@/lib/status";
 
 import { type ColumnDef } from "@tanstack/react-table";
 import { useProjectStore } from "@/stores/projectStore";
@@ -170,6 +176,7 @@ export default function LogsPage() {
   const [selectedServices, setSelectedServices] = useState<Set<string>>(new Set());
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedLog, setSelectedLog] = useState<Log | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
   const project = useProjectStore((state) => state.project);
 
   const binaries = useMemo(() => {
@@ -239,9 +246,17 @@ export default function LogsPage() {
 
     try {
       const response = await ListLogs(opts);
-      setLogs((prevLogs) => [...prevLogs, ...response.logs]);
+      if ("logs" in response) {
+        setLogs((prevLogs) => [...prevLogs, ...response.logs]);
+      } else {
+        toast.error("Failed to fetch logs", { description: response.message });
+      }
     } catch (error) {
-      console.error("Failed to fetch logs:", error);
+      toast.error("Failed to fetch logs", {
+        description: error instanceof Error ? error.message : "The collector may be unreachable.",
+      });
+    } finally {
+      setInitialLoading(false);
     }
   }
 
@@ -301,59 +316,50 @@ export default function LogsPage() {
   return (
     <ToolSidebarProvider>
       <div className="flex flex-col w-full h-screen">
-        {/* Header */}
-        <div className="flex flex-row items-center gap-3 h-16 px-4 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-          <ToolSidebarTrigger />
-          <h1 className="text-xl font-semibold">Logs</h1>
-
-          <div className="flex-1" />
-
-          {/* Controls */}
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={onRefreshClick}
-              disabled={autoPull}
-            >
-              <RotateCw className="h-4 w-4" />
-            </Button>
-            <Button
-              variant={autoPull ? "default" : "outline"}
-              size="sm"
-              onClick={toggleAutoPull}
-            >
-              {autoPull ? (
-                <>
-                  <CircleStop className="h-4 w-4 mr-2" />
-                  Stop
-                </>
-              ) : (
-                <>
-                  <Play className="h-4 w-4 mr-2" />
-                  Start
-                </>
-              )}
-            </Button>
-            <Select
-              onValueChange={onChangeDefaultRefresh}
-              defaultValue={refresh.toString()}
-            >
-              <SelectTrigger className="w-[140px]">
-                <SelectValue placeholder="Refresh rate" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="-1">No refresh</SelectItem>
-                <SelectItem value="1">1 second</SelectItem>
-                <SelectItem value="5">5 seconds</SelectItem>
-                <SelectItem value="10">10 seconds</SelectItem>
-                <SelectItem value="15">15 seconds</SelectItem>
-                <SelectItem value="30">30 seconds</SelectItem>
-                <SelectItem value="60">1 minute</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <PageHeader title="Logs" leading={<ToolSidebarTrigger />}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onRefreshClick}
+            disabled={autoPull}
+          >
+            <RotateCw className="h-4 w-4" />
+          </Button>
+          <Button
+            variant={autoPull ? "default" : "outline"}
+            size="sm"
+            onClick={toggleAutoPull}
+          >
+            {autoPull ? (
+              <>
+                <CircleStop className="h-4 w-4 mr-2" />
+                Stop
+              </>
+            ) : (
+              <>
+                <Play className="h-4 w-4 mr-2" />
+                Start
+              </>
+            )}
+          </Button>
+          <Select
+            onValueChange={onChangeDefaultRefresh}
+            defaultValue={refresh.toString()}
+          >
+            <SelectTrigger className="w-[140px]">
+              <SelectValue placeholder="Refresh rate" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="-1">No refresh</SelectItem>
+              <SelectItem value="1">1 second</SelectItem>
+              <SelectItem value="5">5 seconds</SelectItem>
+              <SelectItem value="10">10 seconds</SelectItem>
+              <SelectItem value="15">15 seconds</SelectItem>
+              <SelectItem value="30">30 seconds</SelectItem>
+              <SelectItem value="60">1 minute</SelectItem>
+            </SelectContent>
+          </Select>
+        </PageHeader>
 
         {/* Main Content */}
         <div className="flex flex-row flex-1 overflow-hidden">
@@ -451,19 +457,19 @@ export default function LogsPage() {
 
               {/* Logs Table */}
               <div className="flex-1 overflow-hidden">
-                {filteredLogs.length === 0 ? (
+                {initialLoading && logs.length === 0 ? (
+                  <TableSkeleton rows={10} columns={4} />
+                ) : filteredLogs.length === 0 ? (
                   <Card className="h-full flex items-center justify-center">
-                    <CardContent className="flex flex-col items-center gap-4 py-8">
-                      <AlertCircle className="h-12 w-12 text-muted-foreground" />
-                      <div className="text-center">
-                        <h3 className="text-lg font-semibold mb-2">No Logs Found</h3>
-                        <p className="text-sm text-muted-foreground">
-                          {logs.length === 0
-                            ? "Start your services to see logs appear here."
-                            : "Try adjusting your filters or search query."}
-                        </p>
-                      </div>
-                    </CardContent>
+                    <EmptyState
+                      icon={AlertCircle}
+                      title="No Logs Found"
+                      description={
+                        logs.length === 0
+                          ? "Start your services to see logs appear here."
+                          : "Try adjusting your filters or search query."
+                      }
+                    />
                   </Card>
                 ) : (
                   <DataTable
