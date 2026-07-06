@@ -6,7 +6,8 @@ import { Project, Binary, CollectorConfig } from "@/models/models";
 
 export interface ProjectState {
   project: Project;
-  load: () => void;
+  loading: boolean;
+  load: () => Promise<void>;
   getBinaries: () => Map<string, Binary>;
 }
 
