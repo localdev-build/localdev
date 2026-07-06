@@ -19,10 +19,10 @@ type ProjectSpec struct {
 	root string // the path to the Projectfile
 
 	// Services
-	Services    any           `yaml:"services"`
-	Collector   CollectorSpec `yaml:"collector,omitempty"`
-	Project     any           `yaml:"project"`
-	Environment any           `yaml:"env,omitempty"`
+	Services    any               `yaml:"services"`
+	Collector   CollectorSpec     `yaml:"collector,omitempty"`
+	Project     any               `yaml:"project"`
+	Environment map[string]string `yaml:"env,omitempty"`
 
 	listOfServices []string
 	mapOfServices  map[string]*ServiceSpec

@@ -103,7 +103,7 @@ func (c *Curator) Start(ctx context.Context) {
 			continue
 		}
 
-		mergedEnvironment := c.prepareEnvironmentVariables(name, spec.Environment)
+		mergedEnvironment := c.prepareEnvironmentVariables(name, c.projectSpec.Environment, spec.Environment)
 		runningSpec := &config.ServiceSpec{
 			Name:        name,
 			Command:     spec.Command,
@@ -131,7 +131,7 @@ func (c *Curator) Start(ctx context.Context) {
 	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), runningSpecs)
 }
 
-func (c *Curator) prepareEnvironmentVariables(name string, binaryEnv map[string]string) map[string]string {
+func (c *Curator) prepareEnvironmentVariables(name string, projectEnv, binaryEnv map[string]string) map[string]string {
 	// find a better way to set these default, they should be set per project.
 	/// TODO: figure out the env variable merging (and detecting the correct defaults).
 	result := map[string]string{
@@ -140,6 +140,7 @@ func (c *Curator) prepareEnvironmentVariables(name string, binaryEnv map[string]
 		"OTEL_RESOURCE_ATTRIBUTES":    fmt.Sprintf("service.name=%s", name), // should be the
 	}
 
+	maps.Copy(result, projectEnv)
 	maps.Copy(result, binaryEnv)
 	return result
 }
