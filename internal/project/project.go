@@ -128,7 +128,7 @@ func (c *Curator) Start(ctx context.Context) {
 		}()
 	}
 
-	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), runningSpecs)
+	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), c.projectSpec.Environment, runningSpecs)
 }
 
 func (c *Curator) prepareEnvironmentVariables(name string, projectEnv, binaryEnv map[string]string) map[string]string {

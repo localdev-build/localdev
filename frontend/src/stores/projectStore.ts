@@ -15,26 +15,28 @@ export const useProjectStore = create<ProjectState>()(
     persist(
       (set, get) => ({
         project: new Project({}),
+        loading: true,
 
         load: async () => {
-          console.log("hello");
-          // Load project and collector data in parallel
-          const [projectData, collectorData] = await Promise.all([
-            GetProject(),
-            GetCollector(),
-          ]);
+          set(() => ({ loading: true }));
+          try {
+            // Load project and collector data in parallel
+            const [projectData, collectorData] = await Promise.all([
+              GetProject(),
+              GetCollector(),
+            ]);
 
-          console.warn(projectData);
-          console.warn(typeof projectData);
-          console.warn(collectorData);
-          console.warn(typeof collectorData);
+            if (!(projectData instanceof Project)) {
+              throw new Error(projectData.message || "Failed to load project information");
+            }
 
-          // Attach collector config to project
-          if (collectorData instanceof CollectorConfig && projectData instanceof Project) {
-            projectData.collectorConfig = collectorData;
-          } 
-          if (projectData instanceof Project) {
+            // Attach collector config to project when it loaded successfully.
+            if (collectorData instanceof CollectorConfig) {
+              projectData.collectorConfig = collectorData;
+            }
             set(() => ({ project: projectData }));
+          } finally {
+            set(() => ({ loading: false }));
           }
         },
         getBinaries: () => {

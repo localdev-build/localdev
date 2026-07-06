@@ -145,8 +145,9 @@ func (s *WebServer) GetProjectInfo(writer http.ResponseWriter, _ *http.Request) 
 	}
 
 	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ProjectResponse{
-		StartedAt: s.curator.StartedAt(),
-		Binaries:  binaries,
+		StartedAt:         s.curator.StartedAt(),
+		SharedEnvironment: project.Environment,
+		Binaries:          binaries,
 	})
 }
 

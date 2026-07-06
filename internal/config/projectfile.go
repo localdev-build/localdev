@@ -28,9 +28,9 @@ type ProjectSpec struct {
 	mapOfServices  map[string]*ServiceSpec
 }
 
-// ProjectSpecFromServices creates a new instance o
-func ProjectSpecFromServices(root string, services map[string]*ServiceSpec) *ProjectSpec {
-	return &ProjectSpec{root: root, mapOfServices: services}
+// ProjectSpecFromServices creates a new instance of a ProjectSpec
+func ProjectSpecFromServices(root string, projectEnv map[string]string, services map[string]*ServiceSpec) *ProjectSpec {
+	return &ProjectSpec{root: root, Environment: projectEnv, mapOfServices: services}
 }
 
 // Root returns the root directory of the Projectfile
@@ -87,7 +87,7 @@ func fillDefaults(spec *ProjectSpec) {
 func parseProjectfile(contents []byte) (*ProjectSpec, error) {
 	project := &ProjectSpec{}
 	if err := yaml.Unmarshal(contents, project); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("could not unmarshal Projectfile: %w", err)
 	}
 
 	switch project.Services.(type) {

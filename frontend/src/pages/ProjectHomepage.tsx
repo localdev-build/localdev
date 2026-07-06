@@ -487,6 +487,31 @@ function ProjectInformation({ project, binaries }: { project: ProjectState; bina
 
   const collectorConfig = project.project.collectorConfig;
 
+  // Project-scoped environment variables. Handle both Map and plain object
+  // (the latter after JSON deserialization), mirroring the collector section.
+  const initialProjectEnv = useMemo(() => {
+    const env = project.project.environment;
+    if (env instanceof Map) {
+      return new Map(env);
+    }
+    if (env && typeof env === "object") {
+      return new Map(Object.entries(env).map(([k, v]) => [k, String(v)]));
+    }
+    return new Map<string, string>();
+  }, [project.project.environment]);
+
+  const [projectEnv, setProjectEnv] = useState<Map<string, string>>(initialProjectEnv);
+
+  useEffect(() => {
+    setProjectEnv(initialProjectEnv);
+  }, [initialProjectEnv]);
+
+  const handleProjectEnvChange = (newEnv: Map<string, string>) => {
+    setProjectEnv(newEnv);
+    // Frontend-only: changes are stored in local state
+    console.log("Project environment variables updated:", Object.fromEntries(newEnv));
+  };
+
   return (
     <>
       {/* Project Overview */}
@@ -514,6 +539,22 @@ function ProjectInformation({ project, binaries }: { project: ProjectState; bina
               </TableRow>
             </TableBody>
           </Table>
+        </CardContent>
+      </Card>
+
+      {/* Project Environment Variables */}
+      <Card>
+        <CardHeader>
+          <CardTitle>
+            Environment Variables
+            {projectEnv.size > 0 && (
+              <span className="ml-1 text-sm font-normal text-muted-foreground">({projectEnv.size})</span>
+            )}
+          </CardTitle>
+          <CardDescription>Variables applied to every service at the project scope</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <EnvVariablesEditor variables={projectEnv} onChange={handleProjectEnvChange} />
         </CardContent>
       </Card>
 

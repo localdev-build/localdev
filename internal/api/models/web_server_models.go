@@ -18,8 +18,9 @@ type BinaryResponse struct {
 }
 
 type ProjectResponse struct {
-	StartedAt time.Time             `json:"startAt"`
-	Binaries  map[string]BinarySpec `json:"binaries"`
+	StartedAt         time.Time             `json:"startAt"`
+	SharedEnvironment map[string]string     `json:"environment"`
+	Binaries          map[string]BinarySpec `json:"binaries"`
 }
 
 type BinarySpec struct {
