@@ -26,6 +26,7 @@ export class CollectorConfig {
 export class Project {
   startedAt!: Date;
   binaries!: Map<string, Binary>;
+  environment?: Map<string, string>;
   collectorConfig?: CollectorConfig;
   constructor(data: Partial<Project>) {
     this.startedAt = new Date();
