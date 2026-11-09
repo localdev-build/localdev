@@ -1,283 +1,372 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle
-} from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { PageHeader } from "@/components/page-header";
-import { EmptyState } from "@/components/ui/empty-state";
+
+import { Icon, type IconName } from "@/components/icon";
+import { PageHeading } from "@/components/page-heading";
+import { StatusPill, type PillTone } from "@/components/status-pill";
+import { ListLogs, ListLogsOpts, APIError } from "@/api/api";
+import { useNow } from "@/hooks/use-project-data";
+import { capitalize, formatClock, formatUptime, isSameDay, pluralize } from "@/lib/format";
+import type { CollectorStatus, Log } from "@/models/models";
 import { useProjectStore } from "@/stores/projectStore";
-import { Binary } from "@/models/models";
-import { STATUS_TONES } from "@/lib/status";
-import {
-  Activity,
-  PlayCircle,
-  FileText,
-  BarChart3,
-  ServerCog,
-  CheckCircle2,
-  XCircle,
-  Clock
-} from "lucide-react";
+
+const ACTIVITY_WINDOW_MS = 15 * 60 * 1000;
+const ACTIVITY_POLL_MS = 10 * 1000;
+const ACTIVITY_LIMIT = 4;
+
+const QUICK_ACTIONS: ReadonlyArray<{ to: string; icon: IconName; title: string; description: string }> = [
+  { to: "/logs", icon: "logs", title: "Explore logs", description: "Search across all services" },
+  { to: "/metrics", icon: "metrics", title: "View metrics", description: "Inspect live performance" },
+  { to: "/traces", icon: "traces", title: "Explore traces", description: "Analyze request lifecycles" },
+  {
+    to: "/project",
+    icon: "project",
+    title: "Project configuration",
+    description: "Manage environment settings",
+  },
+];
+
+function collectorTone(status: CollectorStatus | undefined): PillTone {
+  switch (status) {
+    case "running":
+      return "success";
+    case "crashed":
+    case "invalid":
+      return "danger";
+    case "stopped":
+      return "warning";
+    default:
+      return "neutral";
+  }
+}
+
+function eventIcon(level: string): string {
+  if (level === "error" || level === "fatal") return "!";
+  if (level === "warn") return "↗";
+  return "✓";
+}
 
 export default function HomePage() {
   const navigate = useNavigate();
   const project = useProjectStore((state) => state.project);
-  const loading = useProjectStore((state) => state.loading);
-  const [binariesArray, setBinariesArray] = useState<Array<{ name: string; binary: Binary }>>([]);
+  const loaded = useProjectStore((state) => state.loaded);
+  const error = useProjectStore((state) => state.error);
+  const now = useNow(1000);
+  const [serviceQuery, setServiceQuery] = useState("");
 
-  useEffect(() => {
-    if (project?.binaries) {
-      const binaries: Array<{ name: string; binary: Binary }> = [];
-      for (const [name, binary] of Object.entries(project.binaries)) {
-        binaries.push({ name, binary: binary as Binary });
-      }
-      setBinariesArray(binaries);
-    }
-  }, [project]);
+  const services = useMemo(() => Array.from(project.binaries.values()), [project.binaries]);
+  const visibleServices = useMemo(() => {
+    const query = serviceQuery.trim().toLowerCase();
+    if (!query) return services;
+    return services.filter((service) =>
+      `${service.name} ${service.commandLine}`.toLowerCase().includes(query),
+    );
+  }, [services, serviceQuery]);
 
-  const runningBinaries = binariesArray.length;
-  const projectUptime = project?.startedAt
-    ? formatUptime(new Date().getTime() - new Date(project.startedAt).getTime())
-    : "N/A";
+  const recentActivity = useRecentActivity();
 
-  const showSkeleton = loading && binariesArray.length === 0;
+  const showSkeleton = !loaded && !error;
+  const runningCount = services.length;
+  const startedAt = project.startedAt;
+  const uptime = startedAt ? formatUptime(now - startedAt.getTime()) : "—";
+  const startedLabel = startedAt
+    ? isSameDay(startedAt, new Date(now))
+      ? `Started today at ${startedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+      : `Started ${startedAt.toLocaleString()}`
+    : "Start time unavailable";
+  const collector = project.collectorConfig;
+  const collectorStatus = collector?.status;
+  const grpcPort = collector?.env.get("GRPC_RECEIVER_PORT");
+  const httpPort = collector?.env.get("HTTP_RECEIVER_PORT");
+
+  const heading: { tone: PillTone; label: string } = error
+    ? { tone: "danger", label: "Backend unreachable" }
+    : showSkeleton
+      ? { tone: "neutral", label: "Connecting…" }
+      : runningCount > 0
+        ? { tone: "success", label: "All services operational" }
+        : { tone: "neutral", label: "No services running" };
 
   return (
-    <div className="flex flex-col w-full h-screen">
-      <PageHeader title="Dashboard" />
-      <div className="flex-1 overflow-auto">
-      <div className="flex flex-col gap-6 p-6">
-        {/* Project Status Overview */}
-        {showSkeleton ? (
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {[0, 1, 2].map((i) => (
-              <Card key={i}>
-                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                  <Skeleton className="h-4 w-28" />
-                  <Skeleton className="h-9 w-9 rounded-lg" />
-                </CardHeader>
-                <CardContent>
-                  <Skeleton className="h-9 w-16 mb-2" />
-                  <Skeleton className="h-3 w-24" />
-                </CardContent>
-              </Card>
-            ))}
+    <div className="page">
+      <PageHeading
+        eyebrow="Workspace overview"
+        title="Local development dashboard"
+        description="Monitor and manage your local development environment."
+      >
+        <StatusPill tone={heading.tone}>{heading.label}</StatusPill>
+      </PageHeading>
+
+      <div className="stats-grid">
+        <article className="stat-card accent-stat">
+          <div className="stat-top">
+            <span>Running services</span>
+            <Icon name="activity" />
           </div>
-        ) : (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">Running Services</CardTitle>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                <Activity className="h-4 w-4 text-primary" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold tracking-tight">{runningBinaries}</div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {runningBinaries === 0 ? "No services running" : "Active services"}
+          {showSkeleton ? (
+            <StatSkeleton />
+          ) : (
+            <>
+              <strong>{loaded ? runningCount : "—"}</strong>
+              <p>
+                {!loaded
+                  ? "Project information unavailable"
+                  : runningCount === 0
+                    ? "No services running"
+                    : "Active services in this project"}
               </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">Project Uptime</CardTitle>
-              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary/10">
-                <Clock className="h-4 w-4 text-primary" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold tracking-tight">{projectUptime}</div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {project?.startedAt ? `Since ${new Date(project.startedAt).toLocaleTimeString()}` : "Not started"}
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">System Status</CardTitle>
-              <div
-                className={`flex h-9 w-9 items-center justify-center rounded-lg ${
-                  runningBinaries > 0 ? STATUS_TONES.emerald.pill : "bg-muted text-muted-foreground"
-                }`}
-              >
-                <ServerCog className="h-4 w-4" />
-              </div>
-            </CardHeader>
-            <CardContent>
-              <div className="text-3xl font-bold tracking-tight flex items-center gap-2">
-                {runningBinaries > 0 ? (
-                  <>
-                    <CheckCircle2 className={`h-6 w-6 ${STATUS_TONES.emerald.text}`} />
-                    Healthy
-                  </>
-                ) : (
-                  <>
-                    <XCircle className="h-6 w-6 text-muted-foreground" />
-                    Idle
-                  </>
-                )}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">
-                {runningBinaries > 0 ? "All services operational" : "Waiting for services"}
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-        )}
-
-        {/* Quick Actions */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Quick Actions</CardTitle>
-            <CardDescription>
-              Navigate to different sections or manage your services
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-              <Button
-                variant="outline"
-                className="h-auto flex-col items-start gap-2 p-4"
-                onClick={() => navigate("/logs")}
-              >
-                <FileText className="h-5 w-5" />
-                <div className="flex flex-col items-start gap-1">
-                  <span className="font-semibold">View Logs</span>
-                  <span className="text-xs text-muted-foreground">
-                    Browse application logs
-                  </span>
+              {loaded && (
+                <div className="stat-foot">
+                  <span>Shared environment</span>
+                  <b className="neutral">{pluralize(project.environment.size, "variable")}</b>
                 </div>
-              </Button>
-
-              <Button
-                variant="outline"
-                className="h-auto flex-col items-start gap-2 p-4"
-                onClick={() => navigate("/metrics")}
-              >
-                <BarChart3 className="h-5 w-5" />
-                <div className="flex flex-col items-start gap-1">
-                  <span className="font-semibold">Metrics</span>
-                  <span className="text-xs text-muted-foreground">
-                    View performance metrics
-                  </span>
-                </div>
-              </Button>
-
-              <Button
-                variant="outline"
-                className="h-auto flex-col items-start gap-2 p-4"
-                onClick={() => navigate("/traces")}
-              >
-                <Activity className="h-5 w-5" />
-                <div className="flex flex-col items-start gap-1">
-                  <span className="font-semibold">Traces</span>
-                  <span className="text-xs text-muted-foreground">
-                    Analyze request traces
-                  </span>
-                </div>
-              </Button>
-
-              <Button
-                variant="outline"
-                className="h-auto flex-col items-start gap-2 p-4"
-                onClick={() => navigate("/project")}
-              >
-                <ServerCog className="h-5 w-5" />
-                <div className="flex flex-col items-start gap-1">
-                  <span className="font-semibold">Project Settings</span>
-                  <span className="text-xs text-muted-foreground">
-                    Configure your project
-                  </span>
-                </div>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Binary Status */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Binary Status</CardTitle>
-            <CardDescription>
-              Overview of all running binaries and services
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {showSkeleton ? (
-              <div className="space-y-3">
-                {[0, 1, 2].map((i) => (
-                  <div key={i} className="flex items-center justify-between p-4 border rounded-lg">
-                    <div className="flex items-center gap-3">
-                      <Skeleton className="h-2 w-2 rounded-full" />
-                      <div className="flex flex-col gap-1.5">
-                        <Skeleton className="h-4 w-32" />
-                        <Skeleton className="h-3 w-48" />
-                      </div>
-                    </div>
-                    <Skeleton className="h-4 w-24" />
-                  </div>
-                ))}
+              )}
+            </>
+          )}
+        </article>
+        <article className="stat-card">
+          <div className="stat-top">
+            <span>Project uptime</span>
+            <Icon name="clock" />
+          </div>
+          {showSkeleton ? (
+            <StatSkeleton />
+          ) : (
+            <>
+              <strong>{uptime}</strong>
+              <p>{startedLabel}</p>
+              <div className="stat-foot">
+                <span>Backend</span>
+                <b className={error ? "danger" : undefined}>{error ? "Unreachable" : "Connected"}</b>
               </div>
-            ) : binariesArray.length === 0 ? (
-              <EmptyState
-                icon={PlayCircle}
-                title="No Services Running"
-                description="Start your development services to see them listed here. Services will appear automatically once they begin running."
-              />
-            ) : (
-              <div className="space-y-3">
-                {binariesArray.map(({ name, binary }) => (
-                  <div
-                    key={name}
-                    className="flex items-center justify-between p-4 border rounded-lg hover:bg-accent/50 transition-colors"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className={`h-2 w-2 rounded-full ${STATUS_TONES.emerald.dot} animate-pulse`} />
-                      <div className="flex flex-col gap-1">
-                        <span className="font-medium">{name}</span>
-                        <span className="text-xs font-mono text-muted-foreground">
-                          {binary.commandLine}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                      <Clock className="h-4 w-4" />
-                      <span>
-                        Started {binary.startTime
-                          ? formatUptime(new Date().getTime() - new Date(binary.startTime).getTime())
-                          : "recently"
-                        } ago
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+            </>
+          )}
+        </article>
+        <article className="stat-card">
+          <div className="stat-top">
+            <span>Collector</span>
+            <Icon name="server" />
+          </div>
+          {showSkeleton ? (
+            <StatSkeleton />
+          ) : (
+            <>
+              <strong className={`status-value ${collectorTone(collectorStatus)}`}>
+                {collectorStatus && collectorStatus !== "unknown" ? capitalize(collectorStatus) : "Unknown"}
+              </strong>
+              <p>OpenTelemetry collector for logs, metrics and traces</p>
+              {(grpcPort || httpPort) && (
+                <div className="stat-foot">
+                  <span>Receivers</span>
+                  <b className="neutral">
+                    {[grpcPort && `gRPC :${grpcPort}`, httpPort && `HTTP :${httpPort}`]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </b>
+                </div>
+              )}
+            </>
+          )}
+        </article>
       </div>
+
+      <section className="panel services-panel">
+        <div className="panel-head">
+          <div>
+            <h2>Services</h2>
+            <p>
+              {loaded ? `${pluralize(services.length, "service")} configured` : "Unavailable"} · Commands
+              and environment
+            </p>
+          </div>
+          <div className="service-actions">
+            <label className="inline-search">
+              <Icon name="search" size={15} />
+              <input
+                value={serviceQuery}
+                onChange={(event) => setServiceQuery(event.target.value)}
+                placeholder="Find a service…"
+                aria-label="Find a service"
+              />
+            </label>
+            <button className="text-button" onClick={() => navigate("/project/services")}>
+              Manage <Icon name="arrow" size={15} />
+            </button>
+          </div>
+        </div>
+        <div className="service-table">
+          <div className="svc-row svc-labels">
+            <span>Service</span>
+            <span>Status</span>
+            <span>Command</span>
+            <span>Variables</span>
+            <span />
+          </div>
+          {showSkeleton &&
+            [0, 1, 2].map((i) => (
+              <div className="skeleton-row" key={i}>
+                <span className="skeleton" />
+                <span className="skeleton" />
+                <span className="skeleton" />
+              </div>
+            ))}
+          {!showSkeleton &&
+            visibleServices.map((service) => (
+              <div className="svc-row" key={service.name}>
+                <span className="service-name">
+                  <span className="service-icon">
+                    <Icon name="terminal" size={15} />
+                  </span>
+                  <span>
+                    <b>{service.name}</b>
+                  </span>
+                </span>
+                <span>
+                  <StatusPill tone="success">Running</StatusPill>
+                </span>
+                <code className="svc-command" title={service.commandLine}>
+                  {service.commandLine || "—"}
+                </code>
+                <span>{service.environment.size}</span>
+                <button
+                  className="row-action"
+                  onClick={() => navigate(`/logs?service=${encodeURIComponent(service.name)}`)}
+                  aria-label={`View ${service.name} logs`}
+                  title="View logs"
+                >
+                  <Icon name="chevron" />
+                </button>
+              </div>
+            ))}
+          {!showSkeleton && services.length === 0 && (
+            <div className="empty">
+              {error
+                ? "Could not load services from the Localdev backend."
+                : "No services configured. Services appear here once they are defined in your Projectfile."}
+            </div>
+          )}
+          {!showSkeleton && services.length > 0 && visibleServices.length === 0 && (
+            <div className="empty">No services match this search.</div>
+          )}
+        </div>
+      </section>
+
+      <div className="lower-grid">
+        <section className="panel">
+          <div className="panel-head">
+            <div>
+              <h2>Recent activity</h2>
+              <p>Latest log events from your workspace</p>
+            </div>
+            <button className="icon-button" onClick={() => navigate("/logs")} aria-label="Open logs">
+              <Icon name="arrow" />
+            </button>
+          </div>
+          <div className="activity-list">
+            {recentActivity.state === "loading" &&
+              [0, 1, 2].map((i) => (
+                <div className="activity-row" key={i}>
+                  <span className="skeleton" style={{ width: 24, height: 24, borderRadius: "50%" }} />
+                  <div style={{ flex: 1 }}>
+                    <span className="skeleton" style={{ width: "60%" }} />
+                    <span className="skeleton" style={{ width: "30%", marginTop: 6, height: 8 }} />
+                  </div>
+                </div>
+              ))}
+            {recentActivity.state === "error" && (
+              <div className="empty compact">Could not load recent activity.</div>
+            )}
+            {recentActivity.state === "ready" && recentActivity.logs.length === 0 && (
+              <div className="empty compact">No log events in the last 15 minutes.</div>
+            )}
+            {recentActivity.state === "ready" &&
+              recentActivity.logs.map((log) => (
+                <div className="activity-row" key={log.id}>
+                  <span className={`event-icon ${log.level}`} aria-label={log.level}>
+                    {eventIcon(log.level)}
+                  </span>
+                  <div>
+                    <b title={log.message}>{log.message}</b>
+                    <p>
+                      {log.service} · {formatClock(log.time)}
+                    </p>
+                  </div>
+                </div>
+              ))}
+          </div>
+        </section>
+        <section className="panel quick-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Quick actions</h2>
+              <p>Jump into your workflow</p>
+            </div>
+          </div>
+          {QUICK_ACTIONS.map((action) => (
+            <button key={action.to} onClick={() => navigate(action.to)}>
+              <Icon name={action.icon} />
+              <span>
+                <b>{action.title}</b>
+                <small>{action.description}</small>
+              </span>
+              <Icon name="chevron" />
+            </button>
+          ))}
+        </section>
       </div>
     </div>
   );
 }
 
-function formatUptime(ms: number): string {
-  const seconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(seconds / 60);
-  const hours = Math.floor(minutes / 60);
-  const days = Math.floor(hours / 24);
+function StatSkeleton() {
+  return (
+    <>
+      <span className="skeleton" style={{ width: 70, height: 26, marginTop: 22 }} />
+      <span className="skeleton" style={{ width: "55%", marginTop: 10 }} />
+    </>
+  );
+}
 
-  if (days > 0) return `${days}d ${hours % 24}h`;
-  if (hours > 0) return `${hours}h ${minutes % 60}m`;
-  if (minutes > 0) return `${minutes}m`;
-  return `${seconds}s`;
+type RecentActivity =
+  | { state: "loading" }
+  | { state: "error" }
+  | { state: "ready"; logs: Log[] };
+
+// Polls the most recent log events so the overview shows live activity.
+function useRecentActivity(): RecentActivity {
+  const [activity, setActivity] = useState<RecentActivity>({ state: "loading" });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      const opts = new ListLogsOpts();
+      const until = new Date();
+      opts.from = new Date(until.getTime() - ACTIVITY_WINDOW_MS);
+      opts.until = until;
+      try {
+        const response = await ListLogs(opts);
+        if (cancelled) return;
+        if (response instanceof APIError) {
+          setActivity((prev) => (prev.state === "ready" ? prev : { state: "error" }));
+          return;
+        }
+        const logs = [...response.logs]
+          .sort((a, b) => (b.time || 0) - (a.time || 0))
+          .slice(0, ACTIVITY_LIMIT);
+        setActivity({ state: "ready", logs });
+      } catch {
+        if (!cancelled) setActivity((prev) => (prev.state === "ready" ? prev : { state: "error" }));
+      }
+    }
+
+    load();
+    const id = window.setInterval(load, ACTIVITY_POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, []);
+
+  return activity;
 }

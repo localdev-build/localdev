@@ -1,45 +1,164 @@
-// import { useState } from 'react'
 import "./App.css";
-import { ThemeProvider, useTheme } from "@/components/theme-provider";
-import { MainSidebar } from "./components/sidebar";
-import { useProjectStore } from "./stores/projectStore";
-import { useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import { Toaster, toast } from "sonner";
 
-function AppShell({ page }: { page: React.ReactNode }) {
-  const { theme } = useTheme();
+import { ThemeProvider } from "@/components/theme-provider";
+import { useTheme } from "@/hooks/use-theme";
+import { Icon, type IconName } from "@/components/icon";
+import { Logo } from "@/components/logo";
+import { useProjectStore } from "@/stores/projectStore";
 
-  useEffect(() => {
+const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName; end?: boolean }> = [
+  { to: "/", label: "Overview", icon: "home", end: true },
+  { to: "/logs", label: "Logs", icon: "logs" },
+  { to: "/metrics", label: "Metrics", icon: "metrics" },
+  { to: "/traces", label: "Traces", icon: "traces" },
+  { to: "/project", label: "Project", icon: "project" },
+];
+
+const NAV_COLLAPSED_KEY = "localdev-nav-collapsed";
+
+function currentSectionLabel(pathname: string): string {
+  if (pathname === "/") return "Overview";
+  const item = NAV_ITEMS.find(
+    (nav) => nav.to !== "/" && (pathname === nav.to || pathname.startsWith(`${nav.to}/`)),
+  );
+  return item?.label ?? "Overview";
+}
+
+function useResolvedTheme(): "dark" | "light" {
+  const { theme } = useTheme();
+  if (theme !== "system") return theme;
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function AppShell() {
+  const { setTheme } = useTheme();
+  const resolvedTheme = useResolvedTheme();
+  const location = useLocation();
+  const loading = useProjectStore((state) => state.loading);
+  const loaded = useProjectStore((state) => state.loaded);
+  const error = useProjectStore((state) => state.error);
+  const [navCollapsed, setNavCollapsed] = useState(
+    () => localStorage.getItem(NAV_COLLAPSED_KEY) === "1",
+  );
+
+  const reload = useCallback(() => {
     useProjectStore
       .getState()
       .load()
-      .catch((error) => {
+      .catch((err: unknown) => {
         toast.error("Could not load project", {
+          id: "project-load-error",
           description:
-            error instanceof Error ? error.message : "The Localdev backend may be unreachable.",
+            err instanceof Error ? err.message : "The Localdev backend may be unreachable.",
         });
       });
   }, []);
 
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  function toggleNav() {
+    setNavCollapsed((collapsed) => {
+      localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? "0" : "1");
+      return !collapsed;
+    });
+  }
+
+  const connection = error
+    ? { className: "offline", label: "Backend unreachable", detail: "Backend unreachable" }
+    : !loaded
+      ? { className: "paused", label: "Connecting…", detail: "Connecting…" }
+      : { className: "", label: "Connected", detail: "Connected locally" };
+
   return (
-    <>
-      <main>
-        <div className="flex h-screen">
-          <div className="flex flex-col items-center">
-            <MainSidebar />
-          </div>
-          <div className="flex flex-col w-full">{page}</div>
+    <div className={`app${navCollapsed ? " nav-collapsed" : ""}`}>
+      <aside className="sidebar">
+        <div className="sidebar-head">
+          <Logo />
+          <button
+            className="collapse-button"
+            onClick={toggleNav}
+            aria-label={navCollapsed ? "Expand navigation" : "Collapse navigation"}
+            title={navCollapsed ? "Expand navigation" : "Collapse navigation"}
+          >
+            <Icon name="chevron" size={16} />
+          </button>
         </div>
+        <nav aria-label="Main">
+          {NAV_ITEMS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              className="nav-item"
+              aria-label={item.label}
+              title={navCollapsed ? item.label : undefined}
+            >
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+            </NavLink>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <div className={`connection ${connection.className}`}>
+            <span />
+            <div>
+              <b>Local workspace</b>
+              <small>{connection.detail}</small>
+            </div>
+          </div>
+          <span className="avatar" aria-hidden="true">
+            <Icon name="terminal" size={13} />
+          </span>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>localdev</span>
+            <Icon name="chevron" size={13} />
+            <b>{currentSectionLabel(location.pathname)}</b>
+          </div>
+          <div className="top-actions">
+            <button
+              className="theme-toggle"
+              onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+              aria-label={resolvedTheme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+              title="Toggle color scheme"
+            >
+              <Icon name={resolvedTheme === "dark" ? "moon" : "sun"} size={16} />
+            </button>
+            <span className="divider" />
+            <span className={`runtime ${connection.className}`} role="status">
+              <i />
+              {connection.label}
+            </span>
+            <button
+              className="button secondary"
+              onClick={reload}
+              disabled={loading}
+              aria-label="Reload project"
+            >
+              <Icon name="refresh" size={15} />
+              Reload project
+            </button>
+          </div>
+        </header>
+        <Outlet />
       </main>
-      <Toaster theme={theme} richColors closeButton position="bottom-right" />
-    </>
+      <Toaster theme={resolvedTheme} richColors closeButton position="bottom-right" />
+    </div>
   );
 }
 
-function App({ page }: { page: React.ReactNode }) {
+function App() {
   return (
     <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
-      <AppShell page={page} />
+      <AppShell />
     </ThemeProvider>
   );
 }

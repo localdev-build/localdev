@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <style>
+    .main { fill: #171716; }
+    .tip { fill: #e7372c; }
+    @media (prefers-color-scheme: dark) { .main { fill: #f3f3f3; } }
+  </style>
+  <g class="main">
+    <rect x="60" y="12" width="40" height="40" rx="6"/>
+    <rect x="60" y="60" width="40" height="40" rx="6"/>
+    <rect x="60" y="108" width="40" height="40" rx="6"/>
+    <rect x="60" y="156" width="40" height="40" rx="6"/>
+    <rect x="60" y="204" width="40" height="40" rx="6"/>
+    <rect x="108" y="60" width="40" height="40" rx="6"/>
+    <rect x="108" y="156" width="40" height="40" rx="6"/>
+  </g>
+  <rect class="tip" x="156" y="108" width="40" height="40" rx="6"/>
+</svg>

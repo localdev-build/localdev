@@ -70,7 +70,7 @@ export function DataTable<TData, TValue>({
     >
       <div className="overflow-auto flex-1">
         <Table className="w-full">
-          <TableHeader className="sticky top-0 bg-background z-10">
+          <TableHeader className="sticky top-0 z-10 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/75 shadow-sm">
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id} style={{ display:"flex"}}>
                 {headerGroup.headers.map((header) => {
@@ -119,7 +119,23 @@ export function DataTable<TData, TValue>({
                   data-state={row.getIsSelected() && "selected"}
                   style={{  display: "flex" }}
                   onClick={() => onRowClick?.(row.original)}
-                  className={onRowClick ? "cursor-pointer hover:bg-muted/50" : ""}
+                  tabIndex={onRowClick ? 0 : undefined}
+                  role={onRowClick ? "button" : undefined}
+                  onKeyDown={
+                    onRowClick
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            onRowClick(row.original);
+                          }
+                        }
+                      : undefined
+                  }
+                  className={
+                    onRowClick
+                      ? "cursor-pointer hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      : ""
+                  }
                   >
                   {row.getVisibleCells().map((cell) => {
                     return (
