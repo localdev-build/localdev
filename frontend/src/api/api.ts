@@ -1,13 +1,56 @@
-import { Project, CollectorConfig, Log } from "../models/models";
+import { Project, Binary, CollectorConfig, Log, type CollectorStatus } from "../models/models";
+import { parseBackendTimestamp } from "@/lib/format";
 
 const BACKEND_DOMAIN = "http://localhost:2345";
 
+type RawObject = Record<string, unknown>;
+
+export class APIError {
+  message: string;
+
+  constructor(message: string) {
+    this.message = message;
+  }
+}
+
 export async function GetCollector(): Promise<CollectorConfig | APIError> {
-  return await call("/api/project/collector", CollectorConfig);
+  const raw = await call("/api/project/collector");
+  if (raw instanceof APIError) return raw;
+
+  return new CollectorConfig({
+    location: asString(raw.location),
+    arguments: Array.isArray(raw.arguments) ? raw.arguments.map(String) : [],
+    logFile: asString(raw.log_file ?? raw.logFile),
+    env: toStringMap(raw.env),
+    status: toCollectorStatus(raw.status),
+  });
 }
 
 export async function GetProject(): Promise<Project | APIError> {
-  return await call("/api/project/info", Project);
+  const raw = await call("/api/project/info");
+  if (raw instanceof APIError) return raw;
+
+  const binaries = new Map<string, Binary>();
+  if (isObject(raw.binaries)) {
+    for (const [name, value] of Object.entries(raw.binaries)) {
+      const spec: RawObject = isObject(value) ? value : {};
+      binaries.set(
+        name,
+        new Binary({
+          name,
+          commandLine: asString(spec.command ?? spec.commandLine),
+          startTime: toDate(spec.startTime),
+          environment: toStringMap(spec.environment),
+        }),
+      );
+    }
+  }
+
+  return new Project({
+    startedAt: toDate(raw.startAt ?? raw.startedAt),
+    binaries,
+    environment: toStringMap(raw.environment),
+  });
 }
 
 export class ListLogsOpts {
@@ -15,23 +58,12 @@ export class ListLogsOpts {
   until?: Date | null;
 
   empty() {
-    if (this.from != null) {
-      return false;
-    }
-
-    if (this.until != null) {
-      return false;
-    }
-    return true;
+    return this.from == null && this.until == null;
   }
 }
 
 export class ListLogsResponse {
   logs!: Log[];
-}
-
-export class APIError {
-  message!: string;
 }
 
 export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse | APIError> {
@@ -47,20 +79,92 @@ export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse | A
     query = "?" + params.toString();
   }
 
-  const url = `/api/project/logs${query}`;
-  const result = await call(url, ListLogsResponse);
-  return Promise.resolve(result);
+  const raw = await call(`/api/project/logs${query}`);
+  if (raw instanceof APIError) return raw;
+
+  const response = new ListLogsResponse();
+  response.logs = (Array.isArray(raw.logs) ? raw.logs : []).filter(isObject).map(
+    (log) =>
+      new Log({
+        id: asString(log.id),
+        timestamp: asString(log.timestamp),
+        time: parseBackendTimestamp(log.timestamp),
+        level: asString(log.level).toLowerCase(),
+        service: asString(log.service),
+        message: asString(log.message),
+        traceId: asTelemetryId(log.trace_id ?? log.traceId),
+        spanId: asTelemetryId(log.span_id ?? log.spanId),
+        attributes: isObject(log.attributes) ? toStringMap(log.attributes) : undefined,
+      }),
+  );
+  return response;
 }
 
-async function call<T extends object>(path: string, obj: new(data: Partial<T>) => T, opts = { method: "GET" }): Promise<T | APIError>  {
-  const response = await fetch(`${BACKEND_DOMAIN}${path}`, opts);
-  
-  if (!response.ok) {
-    console.debug(response.body);
-    return Promise.resolve((await response.json()) as APIError);
+// Trace/span IDs arrive hex-encoded; an empty or all-zero ID means "no span".
+function asTelemetryId(value: unknown): string | undefined {
+  const id = asString(value).trim().toLowerCase();
+  return /^[0-9a-f]+$/.test(id) && /[1-9a-f]/.test(id) ? id : undefined;
+}
+
+async function call(path: string, init: RequestInit = { method: "GET" }): Promise<RawObject | APIError> {
+  const response = await fetch(`${BACKEND_DOMAIN}${path}`, init);
+
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
   }
 
-  const result = (await response.json()) as T;
-  const newObj = new obj({});
-  return Promise.resolve(Object.assign(newObj as object, result as object) as T);
+  if (!response.ok) {
+    const message =
+      isObject(body) && typeof body.message === "string" && body.message
+        ? body.message
+        : `Request failed with status ${response.status}`;
+    return new APIError(message);
+  }
+
+  if (!isObject(body)) {
+    return new APIError("Unexpected response from the Localdev backend");
+  }
+  return body;
+}
+
+function isObject(value: unknown): value is RawObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string {
+  return value == null ? "" : String(value);
+}
+
+function toStringMap(value: unknown): Map<string, string> {
+  const result = new Map<string, string>();
+  if (value instanceof Map) {
+    for (const [k, v] of value.entries()) result.set(String(k), String(v));
+  } else if (isObject(value)) {
+    for (const [k, v] of Object.entries(value)) result.set(k, String(v));
+  }
+  return result;
+}
+
+function toDate(value: unknown): Date | undefined {
+  if (typeof value !== "string" && typeof value !== "number") return undefined;
+  const date = new Date(value);
+  // Go's zero time ("0001-01-01T00:00:00Z") means "not set".
+  if (Number.isNaN(date.getTime()) || date.getFullYear() <= 1) return undefined;
+  return date;
+}
+
+function toCollectorStatus(value: unknown): CollectorStatus {
+  const status = asString(value).toLowerCase();
+  switch (status) {
+    case "running":
+    case "stopped":
+    case "crashed":
+    case "invalid":
+      return status;
+    default:
+      return "unknown";
+  }
 }

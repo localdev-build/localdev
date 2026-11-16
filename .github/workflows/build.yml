@@ -78,7 +78,7 @@ jobs:
 
       - name: Otel Collector Builder version
         run: |
-          cat ./OTELCOLLECTIOR_VERSION
+          cat ./OTELCOLLECTOR_VERSION
           echo "OCB_VERSION=$(cat ./OTELCOLLECTOR_VERSION)" >> $GITHUB_ENV
 
       # OCB runs on the runner (linux/amd64), so always download the runner's build.
@@ -89,7 +89,7 @@ jobs:
           "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fbuilder%2Fv${{env.OCB_VERSION}}/ocb_${{env.OCB_VERSION}}_linux_amd64"
           chmod +x ocb
 
-      - name: Build Otel Collector binary 
+      - name: Build Otel Collector binary
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}

@@ -38,6 +38,11 @@ func main() {
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stdout})
 	config.ParseFlagsOrDie()
 
+	if config.Opts.Version {
+		fmt.Println(localdevVersion)
+		os.Exit(0)
+	}
+
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	if config.Opts.Debug {
 		zerolog.SetGlobalLevel(zerolog.DebugLevel)
