@@ -92,10 +92,18 @@ export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse | A
         level: asString(log.level).toLowerCase(),
         service: asString(log.service),
         message: asString(log.message),
+        traceId: asTelemetryId(log.trace_id ?? log.traceId),
+        spanId: asTelemetryId(log.span_id ?? log.spanId),
         attributes: isObject(log.attributes) ? toStringMap(log.attributes) : undefined,
       }),
   );
   return response;
+}
+
+// Trace/span IDs arrive hex-encoded; an empty or all-zero ID means "no span".
+function asTelemetryId(value: unknown): string | undefined {
+  const id = asString(value).trim().toLowerCase();
+  return /^[0-9a-f]+$/.test(id) && /[1-9a-f]/.test(id) ? id : undefined;
 }
 
 async function call(path: string, init: RequestInit = { method: "GET" }): Promise<RawObject | APIError> {

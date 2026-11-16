@@ -2003,6 +2003,7 @@ details[open] summary > svg {
 .drawer {
   display: flex;
   flex-direction: column;
+  width: min(clamp(600px, 42vw, 820px), 92vw);
 }
 .drawer-head {
   flex: 0 0 auto;
@@ -2031,6 +2032,30 @@ details[open] summary > svg {
 .details-grid code {
   font-size: 11px;
   word-break: break-all;
+}
+.details-grid .span-2 {
+  grid-column: 1 / -1;
+}
+.details-grid .muted-value {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.id-value {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.id-value code {
+  min-width: 0;
+  font-size: 12px;
+}
+.id-value .icon-button {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+}
+.trace-logs-link {
+  margin-top: 18px;
 }
 .attribute-list {
   display: grid;

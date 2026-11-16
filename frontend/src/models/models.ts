@@ -65,6 +65,10 @@ export class Log {
   level!: string;
   service!: string;
   message!: string;
+  // Lowercase hex IDs of the span the log was emitted in; undefined when the
+  // log was not recorded inside a trace.
+  traceId?: string;
+  spanId?: string;
 
   attributes?: Map<string, string>;
 

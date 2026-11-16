@@ -64,6 +64,8 @@ function rawEvent(log: Log): string {
       level: log.level,
       service: log.service,
       message: log.message,
+      ...(log.traceId ? { trace_id: log.traceId } : {}),
+      ...(log.spanId ? { span_id: log.spanId } : {}),
       ...(log.attributes && log.attributes.size > 0
         ? { attributes: Object.fromEntries(log.attributes) }
         : {}),
@@ -161,7 +163,10 @@ export default function LogsPage() {
       if (serviceFilter && !serviceFilter.has(log.service)) return false;
       if (!query) return true;
       return (
-        log.message.toLowerCase().includes(query) || log.service.toLowerCase().includes(query)
+        log.message.toLowerCase().includes(query) ||
+        log.service.toLowerCase().includes(query) ||
+        log.traceId?.includes(query) ||
+        log.spanId?.includes(query)
       );
     });
   }, [logs, serviceFilter, searchQuery]);
@@ -182,13 +187,20 @@ export default function LogsPage() {
     return searchedLogs.filter((log) => tab.levels!.includes(log.level));
   }, [searchedLogs, levelTab]);
 
-  async function copyRawEvent(log: Log) {
+  async function copyToClipboard(text: string, what: string) {
     try {
-      await navigator.clipboard.writeText(rawEvent(log));
-      toast.success("Copied raw event to clipboard");
+      await navigator.clipboard.writeText(text);
+      toast.success(`Copied ${what} to clipboard`);
     } catch {
       toast.error("Could not copy to clipboard");
     }
+  }
+
+  function showTraceLogs(traceId: string) {
+    setServiceFilter(null);
+    setLevelTab("all");
+    setSearchQuery(traceId);
+    setSelectedLog(null);
   }
 
   const activeFilterCount = serviceFilter ? serviceFilter.size : 0;
@@ -222,7 +234,7 @@ export default function LogsPage() {
           <SearchField
             value={searchQuery}
             onValueChange={setSearchQuery}
-            placeholder="Search logs by message or service…"
+            placeholder="Search logs by message, service or trace ID…"
             aria-label="Search logs"
           />
           <div className="level-tabs" role="tablist" aria-label="Log level">
@@ -349,7 +361,52 @@ export default function LogsPage() {
                 <label>Log ID</label>
                 <code>{selectedLog.id}</code>
               </div>
+              {selectedLog.traceId ? (
+                <div className="span-2">
+                  <label>Trace ID</label>
+                  <div className="id-value">
+                    <code>{selectedLog.traceId}</code>
+                    <button
+                      className="icon-button"
+                      onClick={() => copyToClipboard(selectedLog.traceId!, "trace ID")}
+                      aria-label="Copy trace ID"
+                      title="Copy"
+                    >
+                      <Icon name="copy" size={14} />
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="span-2">
+                  <label>Trace ID</label>
+                  <b className="muted-value">Not recorded within a trace</b>
+                </div>
+              )}
+              {selectedLog.spanId && (
+                <div className="span-2">
+                  <label>Span ID</label>
+                  <div className="id-value">
+                    <code>{selectedLog.spanId}</code>
+                    <button
+                      className="icon-button"
+                      onClick={() => copyToClipboard(selectedLog.spanId!, "span ID")}
+                      aria-label="Copy span ID"
+                      title="Copy"
+                    >
+                      <Icon name="copy" size={14} />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+            {selectedLog.traceId && (
+              <button
+                className="text-button trace-logs-link"
+                onClick={() => showTraceLogs(selectedLog.traceId!)}
+              >
+                Show all logs in this trace <Icon name="arrow" size={15} />
+              </button>
+            )}
             {selectedLog.attributes && selectedLog.attributes.size > 0 && (
               <div className="detail-block">
                 <label>Attributes</label>
@@ -368,7 +425,7 @@ export default function LogsPage() {
               <pre>{rawEvent(selectedLog)}</pre>
               <button
                 className="icon-button"
-                onClick={() => copyRawEvent(selectedLog)}
+                onClick={() => copyToClipboard(rawEvent(selectedLog), "raw event")}
                 aria-label="Copy raw event"
                 title="Copy"
               >
