@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+set -euo pipefail
 
-./ocb --config ./builder-config.yaml && mv ./collector/localdevcollector ./bin 
-
+mkdir -p ./bin
+./ocb --config ./builder-config.yaml
+mv ./collector/localdevcollector ./bin/
