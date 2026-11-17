@@ -1,2 +1,4 @@
 ocb
 bin/
+build/*
+!build/.gitkeep
