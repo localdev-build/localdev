@@ -36,6 +36,8 @@ type manager interface {
 	ProjectSpec() *config.ProjectSpec
 	CollectorSpec() project.CollectorSpec
 	StartedAt() time.Time
+	ServiceStatuses() map[string]project.BinaryStatus
+	CollectorStatus() project.BinaryStatus
 }
 
 // WebServer serves the static files and also the underlying API.
@@ -90,6 +92,7 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	apiMux.HandleFunc("/health", result.Health).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/collector", result.GetCollectorInfo).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/info", result.GetProjectInfo).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/status", result.GetProjectStatus).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metric/{name}", result.GetMetricData).Methods(http.MethodGet)
@@ -152,6 +155,33 @@ func (s *WebServer) GetProjectInfo(writer http.ResponseWriter, _ *http.Request) 
 		SharedEnvironment: project.Environment,
 		Binaries:          binaries,
 	})
+}
+
+// GetProjectStatus returns the live status of every service and of the collector. The UI polls it,
+// so it is kept separate from the (static) project information.
+func (s *WebServer) GetProjectStatus(writer http.ResponseWriter, _ *http.Request) {
+	services := map[string]apimodels.ProcessStatus{}
+	for name, status := range s.curator.ServiceStatuses() {
+		services[name] = toProcessStatus(status)
+	}
+	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ProjectStatusResponse{
+		Services:  services,
+		Collector: toProcessStatus(s.curator.CollectorStatus()),
+	})
+}
+
+func toProcessStatus(status project.BinaryStatus) apimodels.ProcessStatus {
+	result := apimodels.ProcessStatus{
+		Status:    status.State.String(),
+		PID:       status.PID,
+		PGID:      status.PGID,
+		StartedAt: status.StartedAt,
+		StoppedAt: status.StoppedAt,
+	}
+	if status.Err != nil {
+		result.Error = status.Err.Error()
+	}
+	return result
 }
 
 func (s *WebServer) GetMetricData(writer http.ResponseWriter, req *http.Request) {

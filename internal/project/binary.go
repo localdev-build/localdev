@@ -27,6 +27,8 @@ const (
 	StoppedState
 	// CrashedState represents the crashed binary (exit status is non-zero).
 	CrashedState
+	// FailedState represents a binary that never ran: it could not be started at all.
+	FailedState
 )
 
 func (s BinaryState) String() string {
@@ -39,6 +41,8 @@ func (s BinaryState) String() string {
 		return "stopped"
 	case CrashedState:
 		return "crashed"
+	case FailedState:
+		return "failed"
 	default:
 		return "<internal>"
 	}
@@ -109,21 +113,29 @@ func (b *Binary) Start() error {
 	log.Debug().Fields(map[string]any{"env": b.environment}).Msgf("starting %s", b)
 
 	b.mu.Lock()
+	if err := cmd.Start(); err != nil {
+		b.mu.Unlock()
+		err = fmt.Errorf("could not start %s: %w", b.binary, err)
+		b.Fail(err)
+		return err
+	}
 	b.cmd = cmd
 	b.startAt = time.Now().UTC()
-	if err := cmd.Start(); err != nil {
-		b.state = StoppedState
-		b.stoppedAt = b.startAt
-		b.exitErr = err
-		b.mu.Unlock()
-		close(b.done)
-		return fmt.Errorf("could not start %s: %w", b.binary, err)
-	}
 	b.state = RunningState
 	b.mu.Unlock()
 
 	go b.reap()
 	return nil
+}
+
+// Fail marks a binary that was never started as failed, with err as the reason. It must not be
+// called after Start succeeded.
+func (b *Binary) Fail(err error) {
+	b.mu.Lock()
+	b.state = FailedState
+	b.exitErr = err
+	b.mu.Unlock()
+	close(b.done)
 }
 
 // reap is the only caller of cmd.Wait.
@@ -162,6 +174,35 @@ func (b *Binary) State() BinaryState {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.state
+}
+
+// BinaryStatus is a point-in-time snapshot of a binary's state.
+type BinaryStatus struct {
+	State BinaryState
+	// PID is the process ID, kept after the process exits; zero if it never ran. PGID is its
+	// process group, which also holds everything it spawned: kill(-PGID) signals them all.
+	PID, PGID int
+	// StartedAt is zero if the binary never ran; StoppedAt is zero while it runs.
+	StartedAt, StoppedAt time.Time
+	// Err says why a crashed or failed binary isn't running (exit status, signal, start error).
+	// It is nil for running binaries and for those that exited cleanly or were stopped by ldev.
+	Err error
+}
+
+// Status returns a snapshot of the binary's state.
+func (b *Binary) Status() BinaryStatus {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	status := BinaryStatus{State: b.state, StartedAt: b.startAt, StoppedAt: b.stoppedAt}
+	if b.cmd != nil && b.cmd.Process != nil {
+		// Every binary leads its own process group (setProcessGroup), so its PGID is its PID.
+		status.PID = b.cmd.Process.Pid
+		status.PGID = b.cmd.Process.Pid
+	}
+	if b.state == CrashedState || b.state == FailedState {
+		status.Err = b.exitErr
+	}
+	return status
 }
 
 // Stop asks the whole process group to terminate (SIGTERM). If the group hasn't exited within

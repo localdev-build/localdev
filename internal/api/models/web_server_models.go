@@ -28,6 +28,25 @@ type BinarySpec struct {
 	Environment map[string]string `json:"environment,omitempty"`
 }
 
+// ProcessStatus is the state of a service or of the collector.
+type ProcessStatus struct {
+	// Status is "running", "stopped" (exited cleanly or stopped by localdev), "crashed" (exited
+	// with an error), "failed" (could not be started) or "invalid" (not started yet).
+	Status string `json:"status"`
+	// PID and PGID of the process (kept after it exits); omitted if it never ran.
+	PID       int       `json:"pid,omitempty"`
+	PGID      int       `json:"pgid,omitempty"`
+	StartedAt time.Time `json:"startedAt,omitzero"`
+	StoppedAt time.Time `json:"stoppedAt,omitzero"`
+	// Error says why a crashed or failed process isn't running.
+	Error string `json:"error,omitempty"`
+}
+
+type ProjectStatusResponse struct {
+	Services  map[string]ProcessStatus `json:"services"`
+	Collector ProcessStatus            `json:"collector"`
+}
+
 type HealthResponse struct {
 }
 

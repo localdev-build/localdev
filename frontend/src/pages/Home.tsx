@@ -3,11 +3,13 @@ import { useNavigate } from "react-router";
 
 import { Icon, type IconName } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
+import { ProcessStatusPill } from "@/components/process-status-pill";
 import { StatusPill, type PillTone } from "@/components/status-pill";
 import { ListLogs, ListLogsOpts, APIError } from "@/api/api";
 import { useNow } from "@/hooks/use-project-data";
-import { capitalize, formatClock, formatUptime, isSameDay, pluralize } from "@/lib/format";
-import type { CollectorStatus, Log } from "@/models/models";
+import { formatClock, formatUptime, isSameDay, pluralize } from "@/lib/format";
+import { isDown, processStatusLabel, processStatusTone } from "@/lib/process-status";
+import type { Binary, Log, ProcessState } from "@/models/models";
 import { useProjectStore } from "@/stores/projectStore";
 
 const ACTIVITY_WINDOW_MS = 15 * 60 * 1000;
@@ -26,18 +28,48 @@ const QUICK_ACTIONS: ReadonlyArray<{ to: string; icon: IconName; title: string; 
   },
 ];
 
-function collectorTone(status: CollectorStatus | undefined): PillTone {
-  switch (status) {
-    case "running":
-      return "success";
-    case "crashed":
-    case "invalid":
-      return "danger";
-    case "stopped":
-      return "warning";
-    default:
-      return "neutral";
+// ServiceCounts summarizes the live status of the project's services.
+interface ServiceCounts {
+  total: number;
+  running: number;
+  // Crashed, or failed to start.
+  down: number;
+  // False until a status has been received for at least one service.
+  known: boolean;
+}
+
+function countServices(services: Binary[], statuses: Map<string, ProcessState>): ServiceCounts {
+  const counts: ServiceCounts = { total: services.length, running: 0, down: 0, known: false };
+  for (const service of services) {
+    const status = statuses.get(service.name)?.status ?? "unknown";
+    if (status === "running") counts.running++;
+    if (isDown(status)) counts.down++;
+    if (status !== "unknown") counts.known = true;
   }
+  return counts;
+}
+
+// overallStatus is the pill next to the page title.
+function overallStatus(
+  error: string | null,
+  connecting: boolean,
+  counts: ServiceCounts,
+): { tone: PillTone; label: string } {
+  if (error) return { tone: "danger", label: "Backend unreachable" };
+  if (connecting) return { tone: "neutral", label: "Connecting…" };
+  if (counts.total === 0) return { tone: "neutral", label: "No services configured" };
+  if (!counts.known) return { tone: "neutral", label: "Service status unknown" };
+  if (counts.down > 0) return { tone: "danger", label: `${pluralize(counts.down, "service")} down` };
+  if (counts.running === counts.total) return { tone: "success", label: "All services operational" };
+  return { tone: "warning", label: `${counts.running} of ${counts.total} services running` };
+}
+
+// runningServicesCaption is the line under the count on the "Running services" card.
+function runningServicesCaption(loaded: boolean, counts: ServiceCounts): string {
+  if (!loaded) return "Project information unavailable";
+  if (counts.total === 0) return "No services configured";
+  if (!counts.known) return "Service status unavailable";
+  return `of ${pluralize(counts.total, "service")} in this project`;
 }
 
 function eventIcon(level: string): string {
@@ -51,6 +83,8 @@ export default function HomePage() {
   const project = useProjectStore((state) => state.project);
   const loaded = useProjectStore((state) => state.loaded);
   const error = useProjectStore((state) => state.error);
+  const statuses = useProjectStore((state) => state.status.services);
+  const collectorStatus = useProjectStore((state) => state.status.collector.status);
   const now = useNow(1000);
   const [serviceQuery, setServiceQuery] = useState("");
 
@@ -66,7 +100,7 @@ export default function HomePage() {
   const recentActivity = useRecentActivity();
 
   const showSkeleton = !loaded && !error;
-  const runningCount = services.length;
+  const counts = countServices(services, statuses);
   const startedAt = project.startedAt;
   const uptime = startedAt ? formatUptime(now - startedAt.getTime()) : "—";
   const startedLabel = startedAt
@@ -75,17 +109,10 @@ export default function HomePage() {
       : `Started ${startedAt.toLocaleString()}`
     : "Start time unavailable";
   const collector = project.collectorConfig;
-  const collectorStatus = collector?.status;
   const grpcPort = collector?.env.get("GRPC_RECEIVER_PORT");
   const httpPort = collector?.env.get("HTTP_RECEIVER_PORT");
 
-  const heading: { tone: PillTone; label: string } = error
-    ? { tone: "danger", label: "Backend unreachable" }
-    : showSkeleton
-      ? { tone: "neutral", label: "Connecting…" }
-      : runningCount > 0
-        ? { tone: "success", label: "All services operational" }
-        : { tone: "neutral", label: "No services running" };
+  const heading = overallStatus(error, showSkeleton, counts);
 
   return (
     <div className="page">
@@ -107,14 +134,8 @@ export default function HomePage() {
             <StatSkeleton />
           ) : (
             <>
-              <strong>{loaded ? runningCount : "—"}</strong>
-              <p>
-                {!loaded
-                  ? "Project information unavailable"
-                  : runningCount === 0
-                    ? "No services running"
-                    : "Active services in this project"}
-              </p>
+              <strong>{loaded && counts.known ? counts.running : "—"}</strong>
+              <p>{runningServicesCaption(loaded, counts)}</p>
               {loaded && (
                 <div className="stat-foot">
                   <span>Shared environment</span>
@@ -151,8 +172,8 @@ export default function HomePage() {
             <StatSkeleton />
           ) : (
             <>
-              <strong className={`status-value ${collectorTone(collectorStatus)}`}>
-                {collectorStatus && collectorStatus !== "unknown" ? capitalize(collectorStatus) : "Unknown"}
+              <strong className={`status-value ${processStatusTone(collectorStatus)}`}>
+                {processStatusLabel(collectorStatus)}
               </strong>
               <p>OpenTelemetry collector for logs, metrics and traces</p>
               {(grpcPort || httpPort) && (
@@ -211,33 +232,37 @@ export default function HomePage() {
               </div>
             ))}
           {!showSkeleton &&
-            visibleServices.map((service) => (
-              <div className="svc-row" key={service.name}>
-                <span className="service-name">
-                  <span className="service-icon">
-                    <Icon name="terminal" size={15} />
+            visibleServices.map((service) => {
+              const state = statuses.get(service.name);
+              return (
+                <div className="svc-row" key={service.name}>
+                  <span className="service-name">
+                    <span className="service-icon">
+                      <Icon name="terminal" size={15} />
+                    </span>
+                    <span>
+                      <b>{service.name}</b>
+                      {state?.pid && <small>PID {state.pid}</small>}
+                    </span>
                   </span>
                   <span>
-                    <b>{service.name}</b>
+                    <ProcessStatusPill state={state} />
                   </span>
-                </span>
-                <span>
-                  <StatusPill tone="success">Running</StatusPill>
-                </span>
-                <code className="svc-command" title={service.commandLine}>
-                  {service.commandLine || "—"}
-                </code>
-                <span>{service.environment.size}</span>
-                <button
-                  className="row-action"
-                  onClick={() => navigate(`/logs?service=${encodeURIComponent(service.name)}`)}
-                  aria-label={`View ${service.name} logs`}
-                  title="View logs"
-                >
-                  <Icon name="chevron" />
-                </button>
-              </div>
-            ))}
+                  <code className="svc-command" title={service.commandLine}>
+                    {service.commandLine || "—"}
+                  </code>
+                  <span>{service.environment.size}</span>
+                  <button
+                    className="row-action"
+                    onClick={() => navigate(`/logs?service=${encodeURIComponent(service.name)}`)}
+                    aria-label={`View ${service.name} logs`}
+                    title="View logs"
+                  >
+                    <Icon name="chevron" />
+                  </button>
+                </div>
+              );
+            })}
           {!showSkeleton && services.length === 0 && (
             <div className="empty">
               {error

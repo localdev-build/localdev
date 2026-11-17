@@ -1,7 +1,6 @@
 export class Binary {
   name!: string;
   commandLine!: string;
-  startTime?: Date;
   binaryPath?: string;
   environment!: Map<string, string>;
 
@@ -13,7 +12,39 @@ export class Binary {
   }
 }
 
-export type CollectorStatus = "running" | "stopped" | "crashed" | "invalid" | "unknown";
+// Status of a service or the collector, as reported by /api/project/status:
+//  - running
+//  - stopped: exited cleanly, or stopped by localdev
+//  - crashed: exited with an error
+//  - failed: could not be started
+//  - invalid: not started yet
+//  - unknown: no status received (yet)
+export type ProcessStatus = "running" | "stopped" | "crashed" | "failed" | "invalid" | "unknown";
+
+export class ProcessState {
+  status: ProcessStatus = "unknown";
+  // Kept after the process exits; undefined if it never ran. The PGID covers everything the
+  // process spawned: `kill -- -<pgid>` signals the whole group.
+  pid?: number;
+  pgid?: number;
+  startedAt?: Date;
+  stoppedAt?: Date;
+  // Why a crashed or failed process isn't running (exit status, signal, start error).
+  error?: string;
+
+  constructor(data: Partial<ProcessState>) {
+    Object.assign(this, data);
+  }
+}
+
+export class ProjectStatus {
+  services: Map<string, ProcessState> = new Map();
+  collector: ProcessState = new ProcessState({});
+
+  constructor(data: Partial<ProjectStatus>) {
+    Object.assign(this, data);
+  }
+}
 
 export class CollectorConfig {
   location!: string;
@@ -22,7 +53,7 @@ export class CollectorConfig {
   // generated collector configuration file.
   logFile!: string;
   env!: Map<string, string>;
-  status!: CollectorStatus;
+  status!: ProcessStatus;
 
   constructor(data: Partial<CollectorConfig>) {
     this.location = "";

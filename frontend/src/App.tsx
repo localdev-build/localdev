@@ -4,6 +4,7 @@ import { NavLink, Outlet, useLocation } from "react-router";
 import { Toaster, toast } from "sonner";
 
 import { ThemeProvider } from "@/components/theme-provider";
+import { useCrashNotifications } from "@/hooks/use-crash-notifications";
 import { useTheme } from "@/hooks/use-theme";
 import { Icon, type IconName } from "@/components/icon";
 import { Logo } from "@/components/logo";
@@ -17,6 +18,7 @@ const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName; end?
   { to: "/project", label: "Project", icon: "project" },
 ];
 
+const STATUS_POLL_MS = 3000;
 const NAV_COLLAPSED_KEY = "localdev-nav-collapsed";
 
 function currentSectionLabel(pathname: string): string {
@@ -60,6 +62,17 @@ function AppShell() {
   useEffect(() => {
     reload();
   }, [reload]);
+
+  useCrashNotifications();
+
+  // Services can crash or exit at any time; keep their status current. Skipped while the tab is
+  // hidden.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!document.hidden) void useProjectStore.getState().refreshStatus();
+    }, STATUS_POLL_MS);
+    return () => window.clearInterval(id);
+  }, []);
 
   function toggleNav() {
     setNavCollapsed((collapsed) => {

@@ -5,9 +5,10 @@ import { PageHeading } from "@/components/page-heading";
 import { SearchField } from "@/components/search-field";
 import { SideDrawer } from "@/components/side-drawer";
 import { StatusPill, type PillTone } from "@/components/status-pill";
+import { processStatusLabel, processStatusTone } from "@/lib/process-status";
 import { useServiceNames } from "@/hooks/use-project-data";
 import { capitalize, formatDuration, formatIso, formatShortDate, formatClock } from "@/lib/format";
-import type { CollectorStatus } from "@/models/models";
+import type { ProcessStatus } from "@/models/models";
 import { useProjectStore } from "@/stores/projectStore";
 
 type SpanStatus = "ok" | "error";
@@ -238,23 +239,20 @@ function percentile(sortedValues: number[], p: number): number {
   return sortedValues[Math.max(0, index)];
 }
 
-function collectorPill(status: CollectorStatus | undefined): { tone: PillTone; label: string } {
+function collectorPill(status: ProcessStatus): { tone: PillTone; label: string } {
   switch (status) {
     case "running":
-      return { tone: "success", label: "Collector connected" };
-    case "stopped":
-      return { tone: "warning", label: "Collector stopped" };
-    case "crashed":
-    case "invalid":
-      return { tone: "danger", label: `Collector ${status}` };
-    default:
+      return { tone: "success", label: "Collector running" };
+    case "unknown":
       return { tone: "neutral", label: "Collector status unknown" };
+    default:
+      return { tone: processStatusTone(status), label: `Collector ${processStatusLabel(status).toLowerCase()}` };
   }
 }
 
 export default function TracesPage() {
   const projectServices = useServiceNames();
-  const collectorStatus = useProjectStore((state) => state.project.collectorConfig?.status);
+  const collectorStatus = useProjectStore((state) => state.status.collector.status);
 
   const [traces, setTraces] = useState<MockTrace[]>([]);
   const [searchQuery, setSearchQuery] = useState("");

@@ -1,7 +1,9 @@
 package project
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net"
 	"os"
@@ -20,8 +22,6 @@ import (
 // It handles all the logs and metric collection.
 type Curator struct {
 	projectSpec *config.ProjectSpec
-	runningSpec *config.ProjectSpec
-	collector   *Collector
 	// processGuard stops every process the curator started if ldev dies without stopping them
 	// itself (SIGKILL, a crash). Each process group is registered with it right after it starts.
 	// Nil when the guard couldn't be started; registering is then a no-op.
@@ -30,8 +30,12 @@ type Curator struct {
 	tempRoot        string
 	collectorStdout *os.File
 	startedAt       time.Time
-	// contains the instances
-	project map[string]*Service
+
+	// mu guards the fields Start sets while the web server may already be reading them.
+	mu          sync.RWMutex
+	runningSpec *config.ProjectSpec
+	collector   *Collector
+	project     map[string]*Service // services by name
 }
 
 // NewCurator creates a new instance of Curator. processGuard may be nil; see Curator.processGuard.
@@ -59,15 +63,13 @@ func NewCurator(project *config.ProjectSpec, processGuard *guard.Guard) (*Curato
 
 // Start starts up the collector and all the services. It returns an error, before any service has
 // been started, if the collector can't be found or started. A service that fails to start is
-// logged and skipped. Stop the project with Stop.
+// logged and reported as failed by ServiceStatuses. Stop the project with Stop.
 func (c *Curator) Start() error {
 	log.Debug().Msgf("Project temp root directory: %s", c.tempRoot)
 	collector, err := NewCollector(c.projectSpec.Collector, config.Opts.CollectorAddress)
 	if err != nil {
 		return err
 	}
-	c.collector = collector
-
 	receivers := c.projectSpec.Collector.Receivers
 	for _, port := range []struct{ port, what string }{
 		{receivers.Grpc, "collector gRPC receiver"},
@@ -83,6 +85,10 @@ func (c *Curator) Start() error {
 		return fmt.Errorf("could not start the collector: %w", err)
 	}
 	c.registerWithGuard(collector.cmd)
+	// Published only once started, so readers never see a collector without a process.
+	c.mu.Lock()
+	c.collector = collector
+	c.mu.Unlock()
 
 	go func() {
 		err, requested := collector.Wait()
@@ -94,51 +100,66 @@ func (c *Curator) Start() error {
 	}()
 
 	runningSpecs := map[string]*config.ServiceSpec{}
-
+	services := map[string]*Service{}
 	for name, spec := range c.projectSpec.ServiceSpecs() {
-		if strings.TrimSpace(spec.Command) == "" {
-			log.Error().Msgf("invalid command for the service: %s", name)
-			continue
-		}
-
-		stdoutLogFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-out.log", name)), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-		if err != nil {
-			log.Error().Err(err).Msg("could not create stdout log file")
-			continue
-		}
-		stderrLogFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-err.log", name)), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-		if err != nil {
-			log.Error().Err(err).Msg("could not create stderr log file")
-			stdoutLogFile.Close()
-			continue
-		}
-
-		mergedEnvironment := c.prepareEnvironmentVariables(name, c.projectSpec.Environment, spec.Environment)
 		runningSpec := &config.ServiceSpec{
 			Name:        name,
 			Command:     spec.Command,
-			Environment: mergedEnvironment,
+			Environment: c.prepareEnvironmentVariables(name, c.projectSpec.Environment, spec.Environment),
 		}
 		runningSpecs[name] = runningSpec
-
-		service := &Service{
-			name:        name,
-			runningSpec: runningSpec,
-			binary:      NewBinary(c.projectSpec.Root(), runningSpec, stdoutLogFile, stderrLogFile),
-		}
-		log.Trace().Msgf("starting the service %s", name)
-		c.project[name] = service
-
-		if err := service.Start(); err != nil {
-			log.Error().Err(err).Msgf("could not start service: %s", name)
-		} else {
-			c.registerWithGuard(service.binary)
-		}
-		go service.Wait()
+		services[name] = c.startService(name, runningSpec)
 	}
 
+	c.mu.Lock()
+	c.project = services
 	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), c.projectSpec.Environment, runningSpecs)
+	c.mu.Unlock()
 	return nil
+}
+
+// startService starts one service. A service that can't be started is still returned, in the
+// failed state, so the UI shows it and why it isn't running.
+func (c *Curator) startService(name string, spec *config.ServiceSpec) *Service {
+	service := &Service{name: name, runningSpec: spec}
+
+	var stdout, stderr io.WriteCloser
+	err := func() error {
+		if strings.TrimSpace(spec.Command) == "" {
+			return errors.New("no command configured")
+		}
+		var err error
+		stdout, stderr, err = c.openServiceLogs(name)
+		return err
+	}()
+	service.binary = NewBinary(c.projectSpec.Root(), spec, stdout, stderr)
+	if err != nil {
+		service.binary.Fail(err)
+	} else {
+		log.Trace().Msgf("starting the service %s", name)
+		err = service.binary.Start()
+	}
+	if err != nil {
+		log.Error().Err(err).Msgf("could not start service %s", name)
+	} else {
+		c.registerWithGuard(service.binary)
+	}
+	go service.Wait()
+	return service
+}
+
+// openServiceLogs creates the stdout and stderr log files of a service.
+func (c *Curator) openServiceLogs(name string) (stdout, stderr io.WriteCloser, err error) {
+	stdoutFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-out.log", name)), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return nil, nil, fmt.Errorf("could not create the stdout log file: %w", err)
+	}
+	stderrFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-err.log", name)), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		stdoutFile.Close()
+		return nil, nil, fmt.Errorf("could not create the stderr log file: %w", err)
+	}
+	return stdoutFile, stderrFile, nil
 }
 
 // registerWithGuard hands the process group of a started binary to the guard, so the group is
@@ -153,14 +174,18 @@ func (c *Curator) registerWithGuard(b *Binary) {
 // their way out still reaches localdev. Each process group gets SIGTERM and, after grace (or as
 // soon as force is closed), SIGKILL. Stop returns once every process has exited.
 func (c *Curator) Stop(grace time.Duration, force <-chan struct{}) {
+	c.mu.RLock()
+	services, collector := c.project, c.collector
+	c.mu.RUnlock()
+
 	var wg sync.WaitGroup
-	for _, service := range c.project {
+	for _, service := range services {
 		wg.Go(func() { service.binary.Stop(grace, force) })
 	}
 	wg.Wait()
 
-	if c.collector != nil {
-		c.collector.Stop(grace, force)
+	if collector != nil {
+		collector.Stop(grace, force)
 	}
 	if err := c.collectorStdout.Close(); err != nil {
 		log.Debug().Err(err).Msg("could not close the collector's log file")
@@ -188,12 +213,21 @@ func (c *Curator) LogLocation() string {
 
 // ProjectSpec returns the project specification which is currently applied and ran.
 func (c *Curator) ProjectSpec() *config.ProjectSpec {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.runningSpec
 }
 
-// CollectorSpec returns the running specification of the collector.
+// CollectorSpec returns the running specification of the collector. Before Start, it is empty
+// and its status is InvalidState.
 func (c *Curator) CollectorSpec() CollectorSpec {
-	return c.collector.RunningSpec()
+	c.mu.RLock()
+	collector := c.collector
+	c.mu.RUnlock()
+	if collector == nil {
+		return CollectorSpec{}
+	}
+	return collector.RunningSpec()
 }
 
 // StartedAt returns the time when Localdev started up.
@@ -201,9 +235,27 @@ func (c *Curator) StartedAt() time.Time {
 	return c.startedAt
 }
 
-// StatusService returns the state of the Service.
-func (c *Curator) StatusService(name string) (any, error) {
-	return nil, nil
+// ServiceStatuses returns the current status of every service, by name. It is empty before Start.
+func (c *Curator) ServiceStatuses() map[string]BinaryStatus {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	result := make(map[string]BinaryStatus, len(c.project))
+	for name, service := range c.project {
+		result[name] = service.binary.Status()
+	}
+	return result
+}
+
+// CollectorStatus returns the current status of the collector. Before Start, its state is
+// InvalidState.
+func (c *Curator) CollectorStatus() BinaryStatus {
+	c.mu.RLock()
+	collector := c.collector
+	c.mu.RUnlock()
+	if collector == nil {
+		return BinaryStatus{}
+	}
+	return collector.cmd.Status()
 }
 
 // Service wraps around a command. It contains a modifyiable.
@@ -222,18 +274,19 @@ func (s *Service) Start() error {
 func (s *Service) Wait() {
 	log.Debug().Msg("waiting for the service to finish...")
 	err, requested := s.binary.Wait()
-	if err != nil && !requested {
+	// A service that failed to start has already been reported by startService.
+	if err != nil && !requested && s.binary.State() != FailedState {
 		log.Warn().Err(err).Msgf("service %s exited", s.name)
 		// do not return back, we need to close the resources.
 	}
 
-	err = s.binary.stdoutLogFile.Close()
-	if err != nil {
-		log.Warn().Err(err).Msgf("could not close the stdout log file")
-	}
-	err = s.binary.stderrLogFile.Close()
-	if err != nil {
-		log.Warn().Err(err).Msgf("could not close the stderr log file")
+	for _, file := range []io.WriteCloser{s.binary.stdoutLogFile, s.binary.stderrLogFile} {
+		if file == nil {
+			continue // the service failed before its log files were created
+		}
+		if err := file.Close(); err != nil {
+			log.Warn().Err(err).Msgf("could not close a log file of %s", s.name)
+		}
 	}
 	log.Debug().Msgf("%s has terminated successfully.", s.name)
 }

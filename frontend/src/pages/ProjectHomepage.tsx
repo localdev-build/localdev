@@ -3,12 +3,12 @@ import { NavLink, useSearchParams } from "react-router";
 
 import { Icon } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
-import { StatusPill, type PillTone } from "@/components/status-pill";
+import { ProcessStatusPill } from "@/components/process-status-pill";
 import { EnvVariablesEditor } from "@/components/ui/env-variables-editor";
 import { useNow } from "@/hooks/use-project-data";
-import { capitalize, formatDateTime, formatUptime, pluralize } from "@/lib/format";
-import type { Binary, CollectorConfig, CollectorStatus } from "@/models/models";
-import { useProjectStore } from "@/stores/projectStore";
+import { formatDateTime, formatUptime, pluralize } from "@/lib/format";
+import type { Binary, CollectorConfig, ProcessState } from "@/models/models";
+import { useProjectStore, useServiceState } from "@/stores/projectStore";
 
 export type ProjectSection = "overview" | "services" | "environment" | "collector";
 
@@ -18,28 +18,6 @@ const SECTIONS: ReadonlyArray<{ key: ProjectSection; label: string; to: string }
   { key: "environment", label: "Environment", to: "/project/environment" },
   { key: "collector", label: "Collector", to: "/project/collector" },
 ];
-
-function collectorTone(status: CollectorStatus | undefined): PillTone {
-  switch (status) {
-    case "running":
-      return "success";
-    case "crashed":
-    case "invalid":
-      return "danger";
-    case "stopped":
-      return "warning";
-    default:
-      return "neutral";
-  }
-}
-
-function CollectorStatusPill({ status }: { status: CollectorStatus | undefined }) {
-  return (
-    <StatusPill tone={collectorTone(status)}>
-      {status && status !== "unknown" ? capitalize(status) : "Unknown"}
-    </StatusPill>
-  );
-}
 
 export default function ProjectHomepage({ section }: { section: ProjectSection }) {
   const project = useProjectStore((state) => state.project);
@@ -100,6 +78,7 @@ function Field({ label, children, full = false, mono = false }: { label: string;
 
 function OverviewSection({ services }: { services: Binary[] }) {
   const project = useProjectStore((state) => state.project);
+  const collectorState = useProjectStore((state) => state.status.collector);
   const startedAt = project.startedAt;
 
   return (
@@ -118,7 +97,7 @@ function OverviewSection({ services }: { services: Binary[] }) {
           </Field>
           <Field label="Services">{services.length}</Field>
           <Field label="Collector status">
-            <CollectorStatusPill status={project.collectorConfig?.status} />
+            <ProcessStatusPill state={collectorState} />
           </Field>
           <Field label="Shared environment" full>
             {pluralize(project.environment.size, "variable")} applied to every service
@@ -207,6 +186,7 @@ function ServiceList({
 }
 
 function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen: boolean }) {
+  const state = useServiceState(service.name);
   // Environment edits are kept locally; the backend does not expose an update API yet.
   const [envVariables, setEnvVariables] = useState<Map<string, string>>(service.environment);
   useEffect(() => {
@@ -223,7 +203,7 @@ function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen
           <b>{service.name}</b>
           <small>{service.commandLine || "No command configured"}</small>
         </span>
-        <StatusPill tone="success">Running</StatusPill>
+        <ProcessStatusPill state={state} />
         <Icon name="chevron" />
       </summary>
       <div className="service-config">
@@ -236,11 +216,39 @@ function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen
               {service.binaryPath}
             </Field>
           )}
-          {service.startTime && <Field label="Started at">{formatDateTime(service.startTime)}</Field>}
+          <ProcessFields state={state} />
         </div>
         <EnvVariablesEditor variables={envVariables} onChange={setEnvVariables} />
       </div>
     </details>
+  );
+}
+
+// ProcessFields shows the live process details of a service or the collector.
+function ProcessFields({ state }: { state: ProcessState }) {
+  const running = state.status === "running";
+  return (
+    <>
+      {state.pid && (
+        <Field label={running ? "PID" : "PID (exited)"} mono>
+          {state.pid}
+        </Field>
+      )}
+      {state.pgid && (
+        <Field label="Process group (PGID)" mono>
+          <span title={running ? `kill -- -${state.pgid} signals the process and everything it spawned` : undefined}>
+            {state.pgid}
+          </span>
+        </Field>
+      )}
+      {state.startedAt && <Field label="Started at">{formatDateTime(state.startedAt)}</Field>}
+      {state.stoppedAt && <Field label="Stopped at">{formatDateTime(state.stoppedAt)}</Field>}
+      {state.error && (
+        <Field label={state.status === "failed" ? "Could not start" : "Exit reason"} full mono>
+          {state.error}
+        </Field>
+      )}
+    </>
   );
 }
 
@@ -266,6 +274,7 @@ function EnvironmentSection() {
 }
 
 function CollectorSection({ collector }: { collector: CollectorConfig | undefined }) {
+  const collectorState = useProjectStore((state) => state.status.collector);
   if (!collector) {
     return (
       <section className="panel settings-section">
@@ -287,7 +296,7 @@ function CollectorSection({ collector }: { collector: CollectorConfig | undefine
           <h2>Collector</h2>
           <p>Configuration details for the OpenTelemetry collector.</p>
         </div>
-        <CollectorStatusPill status={collector.status} />
+        <ProcessStatusPill state={collectorState} />
       </div>
       <div className="form-grid">
         <Field label="Binary location" full mono>
@@ -296,6 +305,7 @@ function CollectorSection({ collector }: { collector: CollectorConfig | undefine
         <Field label="Arguments" full mono>
           {collector.arguments.length > 0 ? collector.arguments.join(" ") : "—"}
         </Field>
+        <ProcessFields state={collectorState} />
         {collector.logFile && (
           <Field label="Configuration file" full mono>
             {collector.logFile}

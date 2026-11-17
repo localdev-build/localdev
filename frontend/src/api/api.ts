@@ -1,4 +1,12 @@
-import { Project, Binary, CollectorConfig, Log, type CollectorStatus } from "../models/models";
+import {
+  Project,
+  Binary,
+  CollectorConfig,
+  Log,
+  ProcessState,
+  ProjectStatus,
+  type ProcessStatus,
+} from "../models/models";
 import { parseBackendTimestamp } from "@/lib/format";
 
 type RawObject = Record<string, unknown>;
@@ -20,7 +28,7 @@ export async function GetCollector(): Promise<CollectorConfig | APIError> {
     arguments: Array.isArray(raw.arguments) ? raw.arguments.map(String) : [],
     logFile: asString(raw.log_file ?? raw.logFile),
     env: toStringMap(raw.env),
-    status: toCollectorStatus(raw.status),
+    status: toProcessStatus(raw.status),
   });
 }
 
@@ -37,7 +45,6 @@ export async function GetProject(): Promise<Project | APIError> {
         new Binary({
           name,
           commandLine: asString(spec.command ?? spec.commandLine),
-          startTime: toDate(spec.startTime),
           environment: toStringMap(spec.environment),
         }),
       );
@@ -48,6 +55,34 @@ export async function GetProject(): Promise<Project | APIError> {
     startedAt: toDate(raw.startAt ?? raw.startedAt),
     binaries,
     environment: toStringMap(raw.environment),
+  });
+}
+
+// GetProjectStatus returns the live status of every service and the collector. It is cheap, so
+// the UI polls it.
+export async function GetProjectStatus(): Promise<ProjectStatus | APIError> {
+  const raw = await call("/api/project/status");
+  if (raw instanceof APIError) return raw;
+
+  const services = new Map<string, ProcessState>();
+  if (isObject(raw.services)) {
+    for (const [name, value] of Object.entries(raw.services)) {
+      services.set(name, toProcessState(value));
+    }
+  }
+  return new ProjectStatus({ services, collector: toProcessState(raw.collector) });
+}
+
+function toProcessState(value: unknown): ProcessState {
+  const raw: RawObject = isObject(value) ? value : {};
+  const error = asString(raw.error);
+  return new ProcessState({
+    status: toProcessStatus(raw.status),
+    pid: asPositiveInt(raw.pid),
+    pgid: asPositiveInt(raw.pgid),
+    startedAt: toDate(raw.startedAt),
+    stoppedAt: toDate(raw.stoppedAt),
+    error: error || undefined,
   });
 }
 
@@ -132,6 +167,10 @@ function isObject(value: unknown): value is RawObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function asPositiveInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
 function asString(value: unknown): string {
   return value == null ? "" : String(value);
 }
@@ -154,12 +193,13 @@ function toDate(value: unknown): Date | undefined {
   return date;
 }
 
-function toCollectorStatus(value: unknown): CollectorStatus {
+function toProcessStatus(value: unknown): ProcessStatus {
   const status = asString(value).toLowerCase();
   switch (status) {
     case "running":
     case "stopped":
     case "crashed":
+    case "failed":
     case "invalid":
       return status;
     default:

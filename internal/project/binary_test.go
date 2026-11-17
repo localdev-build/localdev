@@ -124,12 +124,13 @@ func TestBinaryStopForce(t *testing.T) {
 
 func TestBinaryExitStates(t *testing.T) {
 	tests := []struct {
-		name   string
-		script string
-		want   BinaryState
+		name    string
+		script  string
+		want    BinaryState
+		wantErr string
 	}{
-		{"clean exit", "exit 0\n", StoppedState},
-		{"non-zero exit", "exit 3\n", CrashedState},
+		{"clean exit", "exit 0\n", StoppedState, ""},
+		{"non-zero exit", "exit 3\n", CrashedState, "exit status 3"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -141,8 +142,55 @@ func TestBinaryExitStates(t *testing.T) {
 			if got := b.State(); got != tt.want {
 				t.Errorf("State() = %s, want %s (err: %v)", got, tt.want, err)
 			}
+			status := b.Status()
+			if status.StartedAt.IsZero() || status.StoppedAt.Before(status.StartedAt) {
+				t.Errorf("StartedAt = %v, StoppedAt = %v", status.StartedAt, status.StoppedAt)
+			}
+			if got := errString(status.Err); got != tt.wantErr {
+				t.Errorf("Status().Err = %q, want %q", got, tt.wantErr)
+			}
 		})
 	}
+}
+
+func TestBinaryStatusWhileRunningAndAfterStop(t *testing.T) {
+	b, _ := startScript(t, "sleep 60\n", nil)
+
+	status := b.Status()
+	if status.State != RunningState || status.StartedAt.IsZero() || !status.StoppedAt.IsZero() || status.Err != nil {
+		t.Errorf("running: Status() = %+v", status)
+	}
+	if pgid, err := syscall.Getpgid(status.PID); err != nil || status.PID == 0 || status.PGID != pgid {
+		t.Errorf("PID = %d, PGID = %d; the process's real PGID is %d (err: %v)", status.PID, status.PGID, pgid, err)
+	}
+
+	b.Stop(time.Second, nil)
+	// Killed by ldev's SIGTERM: stopped, and the signal is not reported as an error.
+	status = b.Status()
+	if status.State != StoppedState || status.StoppedAt.IsZero() || status.Err != nil {
+		t.Errorf("after Stop: Status() = %+v", status)
+	}
+}
+
+func TestBinaryFail(t *testing.T) {
+	b := NewBinary(t.TempDir(), &config.ServiceSpec{}, nil, nil)
+	b.Fail(errors.New("no command configured"))
+
+	status := b.Status()
+	if status.State != FailedState || errString(status.Err) != "no command configured" || !status.StartedAt.IsZero() || status.PID != 0 {
+		t.Errorf("Status() = %+v", status)
+	}
+	if !isClosed(b.Done()) {
+		t.Error("Done() not closed after Fail")
+	}
+	b.Stop(time.Second, nil) // must not block
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 func TestBinaryStartFailure(t *testing.T) {
@@ -154,6 +202,9 @@ func TestBinaryStartFailure(t *testing.T) {
 	case <-b.Done():
 	case <-time.After(time.Second):
 		t.Fatal("Done() not closed after a failed start")
+	}
+	if status := b.Status(); status.State != FailedState || status.Err == nil {
+		t.Errorf("Status() = %+v, want the failed state with an error", status)
 	}
 	b.Stop(time.Second, nil) // must not block
 }
