@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -52,6 +53,9 @@ func (s *WebServer) Health(writer http.ResponseWriter, _ *http.Request) {
 	apimodels.WriteResponse(writer, http.StatusOK, apimodels.HealthResponse{})
 }
 
+// webServerShutdownTimeout bounds how long shutdown waits for open requests (e.g. websockets).
+const webServerShutdownTimeout = 2 * time.Second
+
 const (
 	// staticFilePrefix is used for the staticFileHandler. If you change the name or the location
 	// of the output directory for static assets, you need to match it here and/or in main.go.
@@ -75,9 +79,10 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	go func() {
 		<-ctx.Done()
 		log.Debug().Msg("shutting down the webserver")
-		err := result.server.Shutdown(ctx)
-		if err != nil {
-			log.Error().Err(err).Msg("failed to shutdown the webserver")
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), webServerShutdownTimeout)
+		defer cancel()
+		if err := result.server.Shutdown(shutdownCtx); err != nil {
+			log.Debug().Err(err).Msg("webserver did not shut down cleanly")
 		}
 	}()
 
@@ -103,8 +108,9 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	return result
 }
 
-func (s *WebServer) ListenAndServe() error {
-	err := s.server.ListenAndServe()
+// Serve serves the UI and the API on listener until the context given to NewWebServer is done.
+func (s *WebServer) Serve(listener net.Listener) error {
+	err := s.server.Serve(listener)
 	if !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

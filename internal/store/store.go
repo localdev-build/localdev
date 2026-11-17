@@ -116,6 +116,9 @@ func (s *Store) AppendLogs(logs []*colsv1pb.ResourceLogs) {
 }
 
 func (s *Store) updateResourceInformation(service string, rt resourceType) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	info, ok := s.resources[service]
 	if !ok {
 		info = resourceInfo{ServiceName: service}
@@ -130,8 +133,6 @@ func (s *Store) updateResourceInformation(service string, rt resourceType) {
 	default:
 		panic("internal error: invalid resource type")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.resources[service] = info
 }
 
@@ -222,13 +223,11 @@ func (s *Store) Traces() iter.Seq[*tracesv1pb.ResourceSpans] {
 // Services returns the recognized resources by the collector.
 func (s *Store) Services() []string {
 	s.mu.RLock()
-	r := make([]string, 0, len(s.resources))
-	idx := 0
-	for k := range s.resources {
-		r[idx] = k
-		idx += 1
-	}
 	defer s.mu.RUnlock()
+	r := make([]string, 0, len(s.resources))
+	for k := range s.resources {
+		r = append(r, k)
+	}
 	return r
 }
 

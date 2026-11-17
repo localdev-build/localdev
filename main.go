@@ -7,9 +7,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"syscall"
+	"time"
 
+	"github.com/localdev-build/localdev/internal"
 	"github.com/localdev-build/localdev/internal/api"
 	"github.com/localdev-build/localdev/internal/config"
+	"github.com/localdev-build/localdev/internal/guard"
 	"github.com/localdev-build/localdev/internal/otelserver"
 	"github.com/localdev-build/localdev/internal/project"
 	"github.com/localdev-build/localdev/internal/search"
@@ -24,6 +28,9 @@ var staticFiles embed.FS
 //go:embed VERSION
 var localdevVersion string
 
+// shutdownGrace is how long services get to exit after SIGTERM before they are killed.
+const shutdownGrace = 5 * time.Second
+
 func printIntro(serverURL string) {
 	fmt.Println()
 	fmt.Printf("    localdev v%s\n", localdevVersion)
@@ -32,15 +39,25 @@ func printIntro(serverURL string) {
 }
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
+	if grace, ok := os.LookupEnv(guard.EnvVar); ok {
+		os.Exit(guard.Run(grace))
+	}
+	os.Exit(run())
+}
+
+// run starts localdev and blocks until it is told to stop. Everything that can fail is done
+// before the first service starts; after that, every exit path stops the services first.
+func run() int {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(signals)
 
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stdout})
 	config.ParseFlagsOrDie()
 
 	if config.Opts.Version {
 		fmt.Println(localdevVersion)
-		os.Exit(0)
+		return 0
 	}
 
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
@@ -48,35 +65,98 @@ func main() {
 		zerolog.SetGlobalLevel(zerolog.DebugLevel)
 	}
 
-	projectfile, err := config.ReadProjectfile(filepath.Join(config.Opts.WD, config.Opts.Projectfile))
+	projectfilePath := config.Opts.Projectfile
+	if !filepath.IsAbs(projectfilePath) {
+		projectfilePath = filepath.Join(config.Opts.WD, projectfilePath)
+	}
+	projectfile, err := config.ReadProjectfile(projectfilePath)
 	if err != nil {
-		log.Fatal().Err(err).Msg("could not read the Projectfile")
+		log.Error().Err(err).Msg("could not read the Projectfile")
+		return 1
+	}
+
+	// Bind both ports before starting anything, so a conflict is a clean start-up error.
+	telemetryListener, err := internal.Listen(config.Opts.CollectorAddress, "telemetry server (-collector-address)")
+	if err != nil {
+		log.Error().Err(err).Msg("could not start")
+		return 1
+	}
+	webListener, err := internal.Listen(config.Opts.ServerAddress, "web server (-server)")
+	if err != nil {
+		telemetryListener.Close()
+		log.Error().Err(err).Msg("could not start")
+		return 1
 	}
 
 	// can not err out as the numbers are currently hardwired,
 	store, _ := store.New(store.LogCount(30_000), store.MetricCount(20_000), store.TraceCount(10_000))
 	searchEngine := search.NewEngine(store)
 
+	// The guard stops the services if ldev is killed (SIGKILL) or crashes before stopping them.
+	processGuard, err := guard.Start(shutdownGrace)
+	if err != nil {
+		log.Warn().Err(err).Msg("services won't be stopped if ldev is killed")
+	}
+
+	curator, err := project.NewCurator(projectfile, processGuard)
+	if err != nil {
+		processGuard.Release()
+		log.Error().Err(err).Msg("could not set up the project")
+		return 1
+	}
+
+	// The servers outlive the services: they are stopped only after every service and the
+	// collector have exited, so telemetry flushed during shutdown is still received.
+	serveCtx, stopServing := context.WithCancel(context.Background())
+	defer stopServing()
+
+	serverErrors := make(chan error, 2)
 	telemetryServer := otelserver.NewTelemetryServer(store)
 	go func() {
 		log.Debug().Msgf("running a telemetry server: %s", config.Opts.CollectorAddress)
-		err := telemetryServer.Serve(ctx, config.Opts.CollectorAddress)
-		if err != nil {
-			log.Fatal().Err(err).Msg("could not start telemetry server")
+		if err := telemetryServer.Serve(serveCtx, telemetryListener); err != nil {
+			serverErrors <- fmt.Errorf("telemetry server: %w", err)
 		}
 	}()
 
-	curator, err := project.NewCurator(projectfile)
-	if err != nil {
-		log.Fatal().Err(err).Msgf("could not start up the project")
-	}
-	curator.Start(ctx)
+	server := api.NewWebServer(serveCtx, config.Opts.ServerAddress, searchEngine, staticFiles, curator)
+	go func() {
+		log.Debug().Msgf("webserver listens at %s", config.Opts.ServerAddress)
+		if err := server.Serve(webListener); err != nil {
+			serverErrors <- fmt.Errorf("web server: %w", err)
+		}
+	}()
 
-	printIntro(config.Opts.ServerAddress)
+	exitCode := 0
+	if err := curator.Start(); err != nil {
+		log.Error().Err(err).Msg("could not start the project")
+		exitCode = 1
+	} else {
+		printIntro(config.Opts.ServerAddress)
 
-	server := api.NewWebServer(ctx, config.Opts.ServerAddress, searchEngine, staticFiles, curator)
-	log.Debug().Msgf("webserver listens at %s", config.Opts.ServerAddress)
-	if err := server.ListenAndServe(); err != nil {
-		log.Fatal().Err(err).Msg("failed to start the web server")
+		select {
+		case sig := <-signals:
+			log.Info().Msgf("received %s, stopping services (press Ctrl-C again to force)...", sig)
+		case err := <-serverErrors:
+			log.Error().Err(err).Msg("stopping services")
+			exitCode = 1
+		}
 	}
+
+	force := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		select {
+		case <-signals:
+			log.Warn().Msg("killing services")
+			close(force)
+		case <-stopped:
+		}
+	}()
+	curator.Stop(shutdownGrace, force)
+	close(stopped)
+	// Not deferred: a panic must leave the guard armed so it still cleans up.
+	processGuard.Release()
+
+	return exitCode
 }

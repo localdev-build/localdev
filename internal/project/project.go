@@ -1,15 +1,18 @@
 package project
 
 import (
-	"context"
 	"fmt"
 	"maps"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/localdev-build/localdev/internal"
 	"github.com/localdev-build/localdev/internal/config"
+	"github.com/localdev-build/localdev/internal/guard"
 	"github.com/rs/zerolog/log"
 )
 
@@ -19,6 +22,10 @@ type Curator struct {
 	projectSpec *config.ProjectSpec
 	runningSpec *config.ProjectSpec
 	collector   *Collector
+	// processGuard stops every process the curator started if ldev dies without stopping them
+	// itself (SIGKILL, a crash). Each process group is registered with it right after it starts.
+	// Nil when the guard couldn't be started; registering is then a no-op.
+	processGuard *guard.Guard
 
 	tempRoot        string
 	collectorStdout *os.File
@@ -27,8 +34,8 @@ type Curator struct {
 	project map[string]*Service
 }
 
-// NewCurator creates a new instance of Curator. Errors only if
-func NewCurator(project *config.ProjectSpec) (*Curator, error) {
+// NewCurator creates a new instance of Curator. processGuard may be nil; see Curator.processGuard.
+func NewCurator(project *config.ProjectSpec, processGuard *guard.Guard) (*Curator, error) {
 	dir, err := os.MkdirTemp("", "localdev")
 	if err != nil {
 		return nil, fmt.Errorf("could not create a temp directory for the project: %w", err)
@@ -42,6 +49,7 @@ func NewCurator(project *config.ProjectSpec) (*Curator, error) {
 	return &Curator{
 		projectSpec:     project,
 		runningSpec:     &config.ProjectSpec{},
+		processGuard:    processGuard,
 		tempRoot:        dir,
 		startedAt:       time.Now(),
 		collectorStdout: stdout,
@@ -49,34 +57,37 @@ func NewCurator(project *config.ProjectSpec) (*Curator, error) {
 	}, nil
 }
 
-// Start starts up the collector and all the subprojects. The entire cancellation process should
-// be managed by the provided context. If the subproject fails, it will not be started again,
-// it will be marked as failed.
-func (c *Curator) Start(ctx context.Context) {
+// Start starts up the collector and all the services. It returns an error, before any service has
+// been started, if the collector can't be found or started. A service that fails to start is
+// logged and skipped. Stop the project with Stop.
+func (c *Curator) Start() error {
 	log.Debug().Msgf("Project temp root directory: %s", c.tempRoot)
 	collector, err := NewCollector(c.projectSpec.Collector, config.Opts.CollectorAddress)
 	if err != nil {
-		log.Fatal().Err(err).Msg("could not find the collector binary")
+		return err
 	}
 	c.collector = collector
 
-	log.Debug().Msgf("running the collector: %s...", collector.Name())
-	err = collector.Start(ctx, c.collectorStdout)
-	if err != nil {
-		log.Fatal().Err(err).Msg("could not start up the collector")
-		if c.collectorStdout != nil {
-			err := c.collectorStdout.Close()
-			if err != nil {
-				log.Error().Err(err).Msg("could not close the collector's log file")
-			}
+	receivers := c.projectSpec.Collector.Receivers
+	for _, port := range []struct{ port, what string }{
+		{receivers.Grpc, "collector gRPC receiver"},
+		{receivers.Http, "collector HTTP receiver"},
+	} {
+		if err := internal.CheckPortFree(net.JoinHostPort("localhost", port.port), port.what); err != nil {
+			return err
 		}
 	}
 
+	log.Debug().Msgf("running the collector: %s...", collector.Name())
+	if err := collector.Start(c.collectorStdout); err != nil {
+		return fmt.Errorf("could not start the collector: %w", err)
+	}
+	c.registerWithGuard(collector.cmd)
+
 	go func() {
-		log.Debug().Msg("waiting for the collector...")
-		err, terminated := collector.Wait()
-		if !terminated {
-			log.Error().Err(err).Msg("collector terminated early.")
+		err, requested := collector.Wait()
+		if !requested {
+			log.Error().Err(err).Msgf("the collector exited unexpectedly; telemetry won't be collected. See %s", c.collectorStdout.Name())
 			return
 		}
 		log.Debug().Msg("collector has terminated successfully.")
@@ -85,9 +96,8 @@ func (c *Curator) Start(ctx context.Context) {
 	runningSpecs := map[string]*config.ServiceSpec{}
 
 	for name, spec := range c.projectSpec.ServiceSpecs() {
-		arguments := strings.Split(spec.Command, " ")
-		if len(arguments) < 1 {
-			log.Error().Msgf("invalid command for the project: %s", name)
+		if strings.TrimSpace(spec.Command) == "" {
+			log.Error().Msgf("invalid command for the service: %s", name)
 			continue
 		}
 
@@ -119,16 +129,42 @@ func (c *Curator) Start(ctx context.Context) {
 		log.Trace().Msgf("starting the service %s", name)
 		c.project[name] = service
 
-		err = service.Start(ctx)
-		if err != nil {
+		if err := service.Start(); err != nil {
 			log.Error().Err(err).Msgf("could not start service: %s", name)
+		} else {
+			c.registerWithGuard(service.binary)
 		}
-		go func() {
-			service.Wait()
-		}()
+		go service.Wait()
 	}
 
 	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), c.projectSpec.Environment, runningSpecs)
+	return nil
+}
+
+// registerWithGuard hands the process group of a started binary to the guard, so the group is
+// stopped even if ldev is killed before it can stop it. A binary's PID is its process group ID.
+func (c *Curator) registerWithGuard(b *Binary) {
+	if pid, err := b.ProcessID(); err == nil {
+		c.processGuard.Register(pid)
+	}
+}
+
+// Stop stops all services in parallel, then the collector, so telemetry the services flush on
+// their way out still reaches localdev. Each process group gets SIGTERM and, after grace (or as
+// soon as force is closed), SIGKILL. Stop returns once every process has exited.
+func (c *Curator) Stop(grace time.Duration, force <-chan struct{}) {
+	var wg sync.WaitGroup
+	for _, service := range c.project {
+		wg.Go(func() { service.binary.Stop(grace, force) })
+	}
+	wg.Wait()
+
+	if c.collector != nil {
+		c.collector.Stop(grace, force)
+	}
+	if err := c.collectorStdout.Close(); err != nil {
+		log.Debug().Err(err).Msg("could not close the collector's log file")
+	}
 }
 
 func (c *Curator) prepareEnvironmentVariables(name string, projectEnv, binaryEnv map[string]string) map[string]string {
@@ -178,19 +214,16 @@ type Service struct {
 }
 
 // Start runs the binary. If it fails to start the binary, it will return an error. This call does not block.
-// Stop the process with the cancellable context provided as input to this method.
-func (s *Service) Start(ctx context.Context) error {
-	/// TODO: how do I track the crashed status?
-	err := s.binary.Start(ctx)
-	return err
+func (s *Service) Start() error {
+	return s.binary.Start()
 }
 
 // Wait waits for the service to finish and clears up the resources. Wait() blocks the execution.
 func (s *Service) Wait() {
 	log.Debug().Msg("waiting for the service to finish...")
-	err, terminated := s.binary.Wait()
-	if err != nil && !terminated {
-		log.Warn().Err(err).Msg("could not wait for service")
+	err, requested := s.binary.Wait()
+	if err != nil && !requested {
+		log.Warn().Err(err).Msgf("service %s exited", s.name)
 		// do not return back, we need to close the resources.
 	}
 

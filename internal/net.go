@@ -1,31 +1,34 @@
-//go:build linux || darwin || freebsd || openbsd
-
-// Source: https://github.com/seymourtang/go-reuse
-
 package internal
 
 import (
-	"context"
+	"errors"
+	"fmt"
 	"net"
 	"syscall"
-
-	"golang.org/x/sys/unix"
 )
 
-var listenerConfig = net.ListenConfig{
-	Control: func(network, address string, conn syscall.RawConn) error {
-		return conn.Control(func(fd uintptr) {
-			if err := unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1); err != nil {
-				panic(err)
-			}
-			if err := unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1); err != nil {
-				panic(err)
-			}
-		})
-	},
+// Listen opens a TCP listener on address. what names the listener in errors (e.g. "web server
+// (-server)"), so a port conflict tells the user which flag to change.
+//
+// It deliberately doesn't set SO_REUSEPORT: with it, a second ldev could bind the same port and
+// silently receive part of the first one's telemetry.
+func Listen(address, what string) (net.Listener, error) {
+	l, err := net.Listen("tcp", address)
+	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return nil, fmt.Errorf("%s: %s is already in use (is another ldev running?)", what, address)
+		}
+		return nil, fmt.Errorf("%s: could not listen on %s: %w", what, address, err)
+	}
+	return l, nil
 }
 
-// Listen return a new listener with reusable ports. This only works with UNIX platforms.
-func Listen(network, address string) (net.Listener, error) {
-	return listenerConfig.Listen(context.Background(), network, address)
+// CheckPortFree reports an error if address can't be listened on right now. It is used for ports
+// that a child process (the collector) will bind, so ldev can fail with a clear message instead.
+func CheckPortFree(address, what string) error {
+	l, err := Listen(address, what)
+	if err != nil {
+		return err
+	}
+	return l.Close()
 }

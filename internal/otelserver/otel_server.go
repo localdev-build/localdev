@@ -7,11 +7,11 @@ package otelserver
 
 import (
 	"context"
+	"net"
 
 	"google.golang.org/grpc/encoding"
 	_ "google.golang.org/grpc/encoding/gzip"
 
-	"github.com/localdev-build/localdev/internal"
 	"github.com/localdev-build/localdev/internal/store"
 
 	"github.com/rs/zerolog/log"
@@ -93,13 +93,8 @@ func NewTelemetryServer(store *store.Store) *TelemetryServer {
 	}
 }
 
-// ServeTelemetryServer serves the TelemetryServer on the specified address.
-func (s *TelemetryServer) Serve(ctx context.Context, addr string, opts ...grpc.ServerOption) error {
-	listener, err := internal.Listen("tcp", addr)
-	if err != nil {
-		return err
-	}
-
+// Serve serves the TelemetryServer on listener until ctx is cancelled.
+func (s *TelemetryServer) Serve(ctx context.Context, listener net.Listener, opts ...grpc.ServerOption) error {
 	grpcServer := grpc.NewServer(opts...)
 	logscolpb.RegisterLogsServiceServer(grpcServer, s.logsHandler)
 	metricscolpb.RegisterMetricsServiceServer(grpcServer, s.metricsHandler)

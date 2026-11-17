@@ -2,7 +2,6 @@ package project
 
 import (
 	"bytes"
-	"context"
 	_ "embed"
 	"fmt"
 	"html/template"
@@ -11,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/localdev-build/localdev/internal/config"
 	"github.com/rs/zerolog/log"
@@ -60,7 +60,11 @@ func (c *Collector) Descriptor() string {
 // RunningSpec returns the information about the currently running spec. This spec is slightly more
 // enriched
 func (c *Collector) RunningSpec() CollectorSpec {
-	return c.runningSpec
+	spec := c.runningSpec
+	if c.cmd != nil {
+		spec.Status = c.cmd.State()
+	}
+	return spec
 }
 
 // TODO: think this solution through
@@ -71,9 +75,9 @@ type collectorTemplateVariables struct {
 	OTLP_EXPORTER_ADDRESS string
 }
 
-// Start stats the Collector. Optionally, if logFile is provided, the output of from the collector will be
+// Start starts the Collector. Optionally, if logFile is provided, the output of from the collector will be
 // stored in the logFile.
-func (c *Collector) Start(ctx context.Context, logFile *os.File) error {
+func (c *Collector) Start(logFile *os.File) error {
 	collectorSpec := &config.ServiceSpec{
 		Name:        "__collector__",
 		Command:     c.collectorPath + " " + strings.Join(c.collectorArgs, " "),
@@ -81,19 +85,21 @@ func (c *Collector) Start(ctx context.Context, logFile *os.File) error {
 	}
 	c.cmd = NewBinary(c.root, collectorSpec, nil, logFile)
 	c.logFile = logFile
-	c.runningSpec.Status = RunningState
-	return c.cmd.Start(ctx)
+	return c.cmd.Start()
 }
 
-// Wait awaits the end of the execution of a collector.
+// Wait awaits the end of the execution of a collector. It returns the exit error, and whether
+// the exit was requested through Stop.
 func (c *Collector) Wait() (error, bool) {
 	log.Debug().Msg("waiting for collector to finish...")
-	res, ok := c.cmd.Wait()
-	if !ok {
-		c.runningSpec.Status = CrashedState
-	}
+	return c.cmd.Wait()
+}
 
-	return res, ok
+// Stop terminates the collector; see Binary.Stop.
+func (c *Collector) Stop(grace time.Duration, force <-chan struct{}) {
+	if c.cmd != nil {
+		c.cmd.Stop(grace, force)
+	}
 }
 
 // ProcessID returns the ID of the collector.
@@ -104,18 +110,23 @@ func (c *Collector) ProcessID() int {
 
 // New creates a new instance of Collector.
 func NewCollector(spec config.CollectorSpec, serverPort string) (*Collector, error) {
-	localdevDirectory := filepath.Dir(os.Args[0])
-	collectorName := filepath.Join(localdevDirectory, localdevCollectorName)
-	collectorArgs := []string{}
+	var (
+		path          string
+		collectorArgs []string
+		err           error
+	)
 	if spec.Command != "" {
 		customCollector := strings.Split(spec.Command, " ")
-		collectorName = customCollector[0]
 		collectorArgs = customCollector[1:]
-	}
-
-	path, err := exec.LookPath(collectorName)
-	if err != nil {
-		return nil, err
+		path, err = exec.LookPath(customCollector[0])
+		if err != nil {
+			return nil, fmt.Errorf("could not find the collector from the Projectfile (%q): %w", customCollector[0], err)
+		}
+	} else {
+		path, err = defaultCollectorPath()
+		if err != nil {
+			return nil, err
+		}
 	}
 	log.Debug().Msgf("found collector: %s", path)
 
@@ -166,4 +177,24 @@ func NewCollector(spec config.CollectorSpec, serverPort string) (*Collector, err
 			Status:          StoppedState,
 		},
 	}, nil
+}
+
+// defaultCollectorPath finds localdevcollector next to the real ldev binary (following symlinks,
+// e.g. Homebrew's bin/ldev -> Cellar/…/ldev), falling back to PATH.
+func defaultCollectorPath() (string, error) {
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		candidate := filepath.Join(filepath.Dir(exe), localdevCollectorName)
+		if path, err := exec.LookPath(candidate); err == nil {
+			return path, nil
+		}
+	}
+
+	path, err := exec.LookPath(localdevCollectorName)
+	if err != nil {
+		return "", fmt.Errorf("could not find %s next to ldev or in PATH: %w", localdevCollectorName, err)
+	}
+	return path, nil
 }

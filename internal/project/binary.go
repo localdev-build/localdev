@@ -1,13 +1,14 @@
 package project
 
 import (
-	"bufio"
-	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/localdev-build/localdev/internal/config"
@@ -22,7 +23,7 @@ const (
 	InvalidState BinaryState = iota
 	// RunningState represents the running binary.
 	RunningState
-	// StoppedState represents the stopped binary (exit status 0).
+	// StoppedState represents the stopped binary (exit status 0, or stopped by localdev).
 	StoppedState
 	// CrashedState represents the crashed binary (exit status is non-zero).
 	CrashedState
@@ -43,21 +44,32 @@ func (s BinaryState) String() string {
 	}
 }
 
-// Binary is a high-level abstraction around the running instance of a program.
+// waitDelay bounds how long Wait keeps copying output after the process exits, in case a
+// grandchild still holds the output pipe open.
+const waitDelay = 2 * time.Second
+
+// groupPollInterval is how often Stop checks whether the process group has exited.
+const groupPollInterval = 50 * time.Millisecond
+
+// Binary is a high-level abstraction around the running instance of a program. The program runs
+// in its own process group, so stopping it also stops everything it spawned (npm, go run, shells).
 type Binary struct {
 	dir         string
 	binary      string
 	arguments   []string
 	environment map[string]string
 
-	ctx                           context.Context
-	cmd                           *exec.Cmd
-	state                         BinaryState
-	stdout, stderr                io.ReadCloser
-	startAt, stoppedAt, crashedAt time.Time
+	cmd  *exec.Cmd
+	done chan struct{} // closed once the process has exited and been reaped
 
 	stdoutLogFile, stderrLogFile io.WriteCloser
 	spec                         *config.ServiceSpec
+
+	mu                 sync.Mutex
+	state              BinaryState
+	stopping           bool
+	exitErr            error
+	startAt, stoppedAt time.Time
 }
 
 // NewBinary returns a new Binary.
@@ -72,98 +84,163 @@ func NewBinary(dir string, spec *config.ServiceSpec, stdoutLogFile io.WriteClose
 		stdoutLogFile: stdoutLogFile,
 		stderrLogFile: stderrLogFile,
 		spec:          spec,
+		done:          make(chan struct{}),
 	}
 }
 
-// Start starts the process as outlined. Use the cancellable context provided as an argument to
-// the method to terminate the running binary.
-func (b *Binary) Start(ctx context.Context) error {
-	b.startAt = time.Now()
-	b.ctx = ctx
-	b.cmd = exec.CommandContext(ctx, b.binary, b.arguments...)
-	b.cmd.Dir = b.dir
+// Start starts the process in its own process group. It does not block; use Stop to terminate it
+// and Wait to wait for it to exit.
+func (b *Binary) Start() error {
+	cmd := exec.Command(b.binary, b.arguments...)
+	cmd.Dir = b.dir
+	cmd.Env = b.mergedEnvironment()
+	cmd.WaitDelay = waitDelay
+	setProcessGroup(cmd)
 
-	/// TODO: succinctly manage the environment variables.
-	if len(b.environment) != 0 {
-		b.cmd.Env = b.mergeEnvironmentValues()
-	}
-	// platform-specific (!)
-	// b.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: os()}
-
-	stderr, err := b.cmd.StderrPipe()
-	if err != nil {
-		return fmt.Errorf("could not receive stderr pipe from binary: %w", err)
-	}
-	b.stderr = stderr
-
-	stdout, err := b.cmd.StdoutPipe()
-	if err != nil {
-		return fmt.Errorf("could not receive stdout pipe from binary: %w", err)
-	}
-	b.stdout = stdout
-
-	err = b.cmd.Start()
-	log.Debug().Fields(map[string]any{"env": b.cmd.Env}).Msg("running the service")
-	b.state = RunningState
-	if err != nil {
-		b.stoppedAt = time.Now().UTC()
-		b.state = StoppedState
-		return fmt.Errorf("could not start the binary: %s", err)
-	}
-
-	if b.stderrLogFile != nil {
-		go b.pollOutput(b.binary, "stderr", b.stderr, b.stderrLogFile)
-	}
+	// An *os.File is handed to the child directly, so output lands in the log file unchanged
+	// and nothing in ldev has to copy it. A nil writer discards the output.
 	if b.stdoutLogFile != nil {
-		go b.pollOutput(b.binary, "stdout", b.stdout, b.stdoutLogFile)
+		cmd.Stdout = b.stdoutLogFile
 	}
+	if b.stderrLogFile != nil {
+		cmd.Stderr = b.stderrLogFile
+	}
+
+	log.Debug().Fields(map[string]any{"env": b.environment}).Msgf("starting %s", b)
+
+	b.mu.Lock()
+	b.cmd = cmd
+	b.startAt = time.Now().UTC()
+	if err := cmd.Start(); err != nil {
+		b.state = StoppedState
+		b.stoppedAt = b.startAt
+		b.exitErr = err
+		b.mu.Unlock()
+		close(b.done)
+		return fmt.Errorf("could not start %s: %w", b.binary, err)
+	}
+	b.state = RunningState
+	b.mu.Unlock()
+
+	go b.reap()
 	return nil
 }
 
-// Wait returns an error (if it terminated) and a boolean, to mark if it was caused by context cancellation.
-func (b *Binary) Wait() (error, bool) {
+// reap is the only caller of cmd.Wait.
+func (b *Binary) reap() {
 	err := b.cmd.Wait()
+
+	b.mu.Lock()
 	b.stoppedAt = time.Now().UTC()
-	if err != nil && errors.Is(b.ctx.Err(), context.Canceled) {
+	b.exitErr = err
+	if err == nil || b.stopping {
 		b.state = StoppedState
-		return err, true
+	} else {
+		b.state = CrashedState
 	}
-	b.state = CrashedState
-	return err, false
+	b.mu.Unlock()
+
+	close(b.done)
 }
 
-func (b *Binary) pollOutput(name string, file string, read io.ReadCloser, logFile io.WriteCloser) {
-	log.Debug().Msgf("reading %s from %s ...", file, name)
-	scanner := bufio.NewScanner(read)
+// Wait blocks until the process exits. It returns the exit error, and whether the exit was
+// requested through Stop.
+func (b *Binary) Wait() (error, bool) {
+	<-b.done
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.exitErr, b.stopping
+}
 
-	for scanner.Scan() {
-		if logFile != nil {
-			_, err := logFile.Write([]byte(scanner.Text()))
-			if err != nil {
-				log.Warn().Err(err).Msgf("could not write %s into the log file", file)
+// Done returns a channel that is closed once the process has exited.
+func (b *Binary) Done() <-chan struct{} {
+	return b.done
+}
+
+// State returns the current state of the process.
+func (b *Binary) State() BinaryState {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state
+}
+
+// Stop asks the whole process group to terminate (SIGTERM). If the group hasn't exited within
+// grace, or force is closed, it is killed (SIGKILL). Stop blocks until the process has exited.
+func (b *Binary) Stop(grace time.Duration, force <-chan struct{}) {
+	b.mu.Lock()
+	if b.cmd == nil || b.cmd.Process == nil {
+		b.mu.Unlock()
+		return
+	}
+	b.stopping = true
+	pid := b.cmd.Process.Pid
+	b.mu.Unlock()
+
+	if isClosed(b.done) && !groupAlive(pid) {
+		return
+	}
+
+	if err := signalGroup(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		log.Warn().Err(err).Msgf("could not send SIGTERM to %s", b)
+	}
+
+	deadline := time.NewTimer(grace)
+	defer deadline.Stop()
+	ticker := time.NewTicker(groupPollInterval)
+	defer ticker.Stop()
+
+	// Wait for the leader and anything it spawned, not only the leader: `npm run dev` exits
+	// on SIGTERM before the node process it started has finished shutting down.
+	for {
+		select {
+		case <-ticker.C:
+			if isClosed(b.done) && !groupAlive(pid) {
+				return
 			}
+			continue
+		case <-deadline.C:
+			log.Warn().Msgf("%s did not stop within %s, killing it", b, grace)
+		case <-force:
 		}
+		break
 	}
+
+	if err := signalGroup(pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		log.Warn().Err(err).Msgf("could not send SIGKILL to %s", b)
+	}
+	<-b.done
 }
 
-func (b *Binary) mergeEnvironmentValues() []string {
-	result := make([]string, 0, len(b.environment))
+func (b *Binary) mergedEnvironment() []string {
+	// Services inherit ldev's environment (PATH, HOME, …); the merged project and service
+	// values come last, and exec.Cmd keeps the last value for duplicate keys.
+	result := os.Environ()
 	for k, v := range b.environment {
-		result = append(result, fmt.Sprintf("%s=%s", k, v))
+		result = append(result, k+"="+v)
 	}
-
 	return result
 }
 
-// ProcessID returns a PID, if the binary ever ran. If it did not
+// ProcessID returns a PID, if the binary ever ran.
 func (b *Binary) ProcessID() (int, error) {
-	if b.cmd != nil {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.cmd != nil && b.cmd.Process != nil {
 		return b.cmd.Process.Pid, nil
 	}
 	return 0, errors.New("binary did not run, no PID associated with it")
 }
 
-// String returns the program arugments which
+// String returns the program and its arguments.
 func (b *Binary) String() string {
-	return fmt.Sprintf("%s %s", b.binary, strings.Join(b.arguments, " "))
+	return strings.TrimSpace(fmt.Sprintf("%s %s", b.binary, strings.Join(b.arguments, " ")))
+}
+
+func isClosed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
 }
