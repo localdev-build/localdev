@@ -8,12 +8,12 @@ import (
 	"os/signal"
 	"path/filepath"
 
-	"github.com/PeterBocan/localdev/internal/api"
-	"github.com/PeterBocan/localdev/internal/config"
-	"github.com/PeterBocan/localdev/internal/otelserver"
-	"github.com/PeterBocan/localdev/internal/project"
-	"github.com/PeterBocan/localdev/internal/search"
-	"github.com/PeterBocan/localdev/internal/store"
+	"github.com/localdev-build/localdev/internal/api"
+	"github.com/localdev-build/localdev/internal/config"
+	"github.com/localdev-build/localdev/internal/otelserver"
+	"github.com/localdev-build/localdev/internal/project"
+	"github.com/localdev-build/localdev/internal/search"
+	"github.com/localdev-build/localdev/internal/store"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 )

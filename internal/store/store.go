@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/PeterBocan/localdev/internal/models"
+	"github.com/localdev-build/localdev/internal/models"
 	"github.com/rs/zerolog/log"
 
 	colsv1pb "go.opentelemetry.io/proto/otlp/logs/v1"

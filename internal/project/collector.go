@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/PeterBocan/localdev/internal/config"
+	"github.com/localdev-build/localdev/internal/config"
 	"github.com/rs/zerolog/log"
 )
 

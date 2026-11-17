@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/PeterBocan/localdev/internal/models"
-	"github.com/PeterBocan/localdev/internal/store"
+	"github.com/localdev-build/localdev/internal/models"
+	"github.com/localdev-build/localdev/internal/store"
 )
 
 // Engine provides the search functionality over the in-memory store.

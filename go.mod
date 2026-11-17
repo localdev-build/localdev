@@ -1,4 +1,4 @@
-module github.com/PeterBocan/localdev
+module github.com/localdev-build/localdev
 
 go 1.25.3
 

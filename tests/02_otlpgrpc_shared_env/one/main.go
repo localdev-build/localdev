@@ -17,7 +17,7 @@ import (
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
-	"github.com/PeterBocan/localdev/tests/scaffolding"
+	"github.com/localdev-build/localdev/tests/scaffolding"
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/hlog"

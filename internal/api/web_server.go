@@ -14,13 +14,13 @@ import (
 	"strings"
 	"time"
 
-	apimodels "github.com/PeterBocan/localdev/internal/api/models"
-	"github.com/PeterBocan/localdev/internal/config"
-	"github.com/PeterBocan/localdev/internal/models"
-	"github.com/PeterBocan/localdev/internal/project"
-	"github.com/PeterBocan/localdev/internal/search"
 	"github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
+	apimodels "github.com/localdev-build/localdev/internal/api/models"
+	"github.com/localdev-build/localdev/internal/config"
+	"github.com/localdev-build/localdev/internal/models"
+	"github.com/localdev-build/localdev/internal/project"
+	"github.com/localdev-build/localdev/internal/search"
 	"github.com/rs/zerolog/log"
 )
 

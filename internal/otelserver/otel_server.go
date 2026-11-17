@@ -11,8 +11,8 @@ import (
 	"google.golang.org/grpc/encoding"
 	_ "google.golang.org/grpc/encoding/gzip"
 
-	"github.com/PeterBocan/localdev/internal"
-	"github.com/PeterBocan/localdev/internal/store"
+	"github.com/localdev-build/localdev/internal"
+	"github.com/localdev-build/localdev/internal/store"
 
 	"github.com/rs/zerolog/log"
 	logscolpb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
