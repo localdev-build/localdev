@@ -9,7 +9,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
-	"go.opentelemetry.io/contrib/bridges/otelzerolog"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc"
@@ -97,7 +96,7 @@ func SetupOtlpOTelSDK(ctx context.Context) (shutdown func(context.Context) error
 	shutdownFuncs = append(shutdownFuncs, logProvider.Shutdown)
 	global.SetLoggerProvider(logProvider)
 
-	hook := otelzerolog.NewHook("otel", otelzerolog.WithLoggerProvider(logProvider))
+	hook := newOtelZerologHook("otel", logProvider)
 	log.Logger = log.Logger.Hook(hook)
 
 	return

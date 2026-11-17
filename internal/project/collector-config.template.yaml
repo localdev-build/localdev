@@ -12,7 +12,7 @@ processors:
 exporters:
   debug:
     verbosity: basic 
-  otlp:
+  otlp_grpc:
     endpoint: localhost:50000
     tls:
       insecure: true
@@ -40,12 +40,12 @@ service:
     traces:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp]
+      exporters: [otlp_grpc]
     metrics:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp, debug]
+      exporters: [otlp_grpc, debug]
     logs:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp, debug]
+      exporters: [otlp_grpc, debug]

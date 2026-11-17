@@ -104,8 +104,8 @@ func demoHTTPHandler() http.Handler {
 
 	//
 	handleFunc := func(pattern string, handlerFunc func(http.ResponseWriter, *http.Request)) {
-		handler := otelhttp.WithRouteTag(pattern, http.HandlerFunc(handlerFunc))
-		mux.Handle(pattern, handler)
+		// otelhttp sets http.route from the ServeMux pattern.
+		mux.Handle(pattern, http.HandlerFunc(handlerFunc))
 	}
 
 	handleFunc("/test", testHandler)
