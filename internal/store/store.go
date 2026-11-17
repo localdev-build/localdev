@@ -23,7 +23,7 @@ type Store struct {
 	resources map[string]resourceInfo
 
 	metrics *metricStore
-	traces  *RingBuffer[*tracesv1pb.ResourceSpans]
+	traces  *traceStore
 	logs    *RingBuffer[models.Log]
 }
 
@@ -47,24 +47,27 @@ type LogCount = uint
 // MetricPointCount is how many metric data points are kept, across all series. Each takes 48
 // bytes in a buffer allocated once (histogram buckets are stored separately).
 type MetricPointCount = uint
-type TraceCount = uint
+
+// TraceSpanCount is how many spans are kept, across all traces. When it is reached, the trace
+// with the oldest span is dropped whole.
+type TraceSpanCount = uint
 
 // New returns a new instance of a Store.
-func New(logsSize LogCount, metricPoints MetricPointCount, traceSize TraceCount) (*Store, error) {
+func New(logsSize LogCount, metricPoints MetricPointCount, traceSpans TraceSpanCount) (*Store, error) {
 	if logsSize == 0 {
 		return nil, errors.New("invalid size of the logs buffer")
 	}
 	if metricPoints == 0 {
 		return nil, errors.New("invalid size of the metrics buffer")
 	}
-	if traceSize == 0 {
+	if traceSpans == 0 {
 		return nil, errors.New("invalid size of the trace buffer")
 	}
 
 	return &Store{
 		resources: map[string]resourceInfo{},
 		metrics:   newMetricStore(metricPoints),
-		traces:    NewRingBuffer[*tracesv1pb.ResourceSpans](traceSize),
+		traces:    newTraceStore(traceSpans),
 		logs:      NewRingBuffer[models.Log](logsSize),
 	}, nil
 }
@@ -102,7 +105,7 @@ func (s *Store) AppendLogs(logs []*colsv1pb.ResourceLogs) {
 					l := models.MapToLog(logline.LogRecords[idx])
 					l.ID = fmt.Sprintf("%d", randID)
 					l.Service = serviceName
-					log.Debug().Msgf("log (span: %s, trace:%s): %s %s", string(l.SpanID), string(l.TraceID),
+					log.Debug().Msgf("log (span: %s, trace:%s): %s %s", l.SpanID, l.TraceID,
 						l.SeverityLevel, l.Message)
 
 					s.logs.Append(l)
@@ -159,23 +162,18 @@ func (s *Store) AppendMetrics(metrics []*metricsv1pb.ResourceMetrics) {
 	}
 }
 
-// AppendTraces appends the traces in the underlying store.
+// AppendTraces stores the spans of an export, indexed by trace.
 func (s *Store) AppendTraces(traces []*tracesv1pb.ResourceSpans) {
-	for idx := range traces {
-		if traces[idx].Resource == nil {
-			log.Warn().Msg("dropping traced with no resource associated with them")
+	s.traces.append(traces)
+	for _, rs := range traces {
+		if rs.Resource == nil {
 			continue
 		}
-
-		attributes := traces[idx].Resource.Attributes
-		for attributeIdx := range attributes {
-			if attributes[attributeIdx].Key == "service.name" && attributes[attributeIdx].Value != nil {
-				// val := attributes[attributeIdx].GetValue().GetStringValue()
-				// log.Debug().Msgf("service.name value: %s", val)
+		for _, attribute := range rs.Resource.Attributes {
+			if attribute.Key == "service.name" && attribute.Value != nil {
+				s.updateResourceInformation(attribute.Value.GetStringValue(), traceResource)
 			}
 		}
-
-		s.traces.Append(traces[idx])
 	}
 }
 
@@ -201,9 +199,14 @@ func (s *Store) MetricSeries(service, name string) (descriptor MetricDescriptor,
 	return s.metrics.series(service, name)
 }
 
-// Traces returns an iterator over the resource spans in the time descending order.
-func (s *Store) Traces() iter.Seq[*tracesv1pb.ResourceSpans] {
-	return s.traces.All(DescendingOrder)
+// TraceSummaries returns a summary of every stored trace, newest first.
+func (s *Store) TraceSummaries() []TraceSummary {
+	return s.traces.summaries()
+}
+
+// Trace returns the spans of a trace sorted by start time. ok is false for an unknown trace.
+func (s *Store) Trace(traceID string) (spans []Span, ok bool) {
+	return s.traces.trace(traceID)
 }
 
 // Services returns the recognized resources by the collector.

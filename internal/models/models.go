@@ -72,6 +72,10 @@ type Logline struct {
 	Service   string
 	Message   string
 
+	// TraceID and SpanID (lowercase hex) link the log to the span it was written in; empty
+	// if it wasn't written inside a trace.
+	TraceID, SpanID string
+
 	// Attributes optional attributes associated with the log line.
 	Attributes map[string]any
 }
@@ -88,14 +92,18 @@ type Log struct {
 	SeverityLevel string
 	Message       string
 
-	TraceID    []byte
-	SpanID     []byte
+	// TraceID and SpanID are lowercase hex; empty when the log wasn't written inside a span.
+	TraceID    string
+	SpanID     string
 	Attributes map[string]any
 }
 
 func MapToLog(r *colsv1pb.LogRecord) Log {
-	ns := int64(r.ObservedTimeUnixNano) % 1_000_000_000
-	s := int64(r.ObservedTimeUnixNano) / 1_000_000_000
+	// The time the event happened; the time the log was collected only if that is unknown.
+	timestamp := r.TimeUnixNano
+	if timestamp == 0 {
+		timestamp = r.ObservedTimeUnixNano
+	}
 
 	attributes := RemapAttributes(r.Attributes)
 	serviceName := "<<unknown>>"
@@ -109,9 +117,9 @@ func MapToLog(r *colsv1pb.LogRecord) Log {
 	}
 
 	return Log{
-		Time:          time.Unix(s, ns),
-		TraceID:       r.TraceId,
-		SpanID:        r.SpanId,
+		Time:          time.Unix(0, int64(timestamp)),
+		TraceID:       TraceID(r.TraceId),
+		SpanID:        SpanID(r.SpanId),
 		SeverityLevel: mapSeverityLevel(r.SeverityNumber),
 		Service:       serviceName,
 		Message:       r.Body.GetStringValue(),

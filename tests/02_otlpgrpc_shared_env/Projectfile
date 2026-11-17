@@ -4,7 +4,9 @@ services:
     one:
         command: ./one/main
         env:
-            API_PORT: "10001" 
+            API_PORT: "10001"
+            # one calls two every few seconds, so traces span both services.
+            TWO_URL: "http://localhost:10002"
     two:
         command: ./two/main
         env:

@@ -1,0 +1,41 @@
+# A small shop, to see traces that cross services, a database, a cache and a queue:
+#
+#   loadgen ─▶ gateway ─┬─▶ redis (product cache)
+#                       ├─▶ inventory ─▶ postgres
+#                       └─▶ orders ─▶ postgres, redis queue ─▶ worker ─▶ postgres
+#
+# Postgres and Redis come from Homebrew (brew install postgresql@17 redis) and run as services
+# too, on their own ports. See worker/main.go for the long-running job and how to make it fail.
+env:
+    POSTGRES_URL: postgres://ldev@127.0.0.1:5440/postgres?sslmode=disable
+    REDIS_ADDR: 127.0.0.1:6390
+    GATEWAY_URL: http://localhost:10101
+    INVENTORY_URL: http://localhost:10102
+    ORDERS_URL: http://localhost:10103
+services:
+    postgres:
+        command: ./db/run-postgres.sh
+    redis:
+        command: redis-server ./db/redis.conf
+    gateway:
+        command: ./gateway/main
+        env:
+            API_PORT: "10101"
+    inventory:
+        command: ./inventory/main
+        env:
+            API_PORT: "10102"
+    orders:
+        command: ./orders/main
+        env:
+            API_PORT: "10103"
+    worker:
+        command: ./worker/main
+        env:
+            RECONCILE_EVERY: 5m
+            RECONCILE_DURATION: 90s
+            WORKER_CRASH_DURING_RECONCILE: "false"
+    loadgen:
+        command: ./loadgen/main
+        env:
+            LOAD_INTERVAL: 2s

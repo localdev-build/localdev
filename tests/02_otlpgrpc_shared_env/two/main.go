@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -100,6 +102,28 @@ func testHandler(w http.ResponseWriter, r *http.Request) {
 	defer span.End()
 }
 
+// rollHandler is called by one. It has a nested span, and about one call in four fails, so traces
+// have errors to show.
+func rollHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, span := tracer.Start(r.Context(), "roll")
+	defer span.End()
+
+	_, lookup := tracer.Start(ctx, "lookup-dice")
+	time.Sleep(time.Duration(5+rand.IntN(25)) * time.Millisecond)
+	lookup.End()
+
+	if rand.IntN(4) == 0 {
+		err := errors.New("the dice fell off the table")
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		log.Error().Ctx(ctx).Err(err).Msg("roll failed")
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	log.Info().Ctx(ctx).Msg("rolled a die")
+	w.Write([]byte("rolled"))
+}
+
 func demoHTTPHandler() http.Handler {
 	mux := http.NewServeMux()
 
@@ -109,6 +133,7 @@ func demoHTTPHandler() http.Handler {
 	}
 
 	handleFunc("/test", testHandler)
+	handleFunc("/roll", rollHandler)
 
 	handler := otelhttp.NewHandler(logger(mux), "/")
 	return handler

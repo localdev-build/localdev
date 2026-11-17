@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { Icon } from "@/components/icon";
@@ -77,14 +77,17 @@ function rawEvent(log: Log): string {
 }
 
 export default function LogsPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialService = searchParams.get("service");
+  // Set when coming from a trace: shows the logs written inside it.
+  const initialTrace = searchParams.get("trace");
 
   const [autoPull, setAutoPull] = useState(true);
   const [refresh, setRefresh] = useState<RefreshValue>("5");
   const [logs, setLogs] = useState<Log[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialTrace ?? "");
   const [levelTab, setLevelTab] = useState("all");
   // null means "all services"; otherwise only logs from these services are shown.
   const [serviceFilter, setServiceFilter] = useState<Set<string> | null>(() =>
@@ -353,12 +356,14 @@ export default function LogsPage() {
               )}
             </div>
             {selectedLog.traceId && (
-              <button
-                className="text-button trace-logs-link"
-                onClick={() => showTraceLogs(selectedLog.traceId!)}
-              >
-                Show all logs in this trace <Icon name="arrow" size={15} />
-              </button>
+              <div className="trace-links">
+                <button className="text-button" onClick={() => navigate(`/traces?trace=${selectedLog.traceId}`)}>
+                  View the trace <Icon name="arrow" size={15} />
+                </button>
+                <button className="text-button" onClick={() => showTraceLogs(selectedLog.traceId!)}>
+                  Show all logs in this trace <Icon name="arrow" size={15} />
+                </button>
+              </div>
             )}
             {selectedLog.attributes && selectedLog.attributes.size > 0 && (
               <div className="detail-block">

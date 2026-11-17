@@ -17,30 +17,11 @@ import { PageHeading } from "@/components/page-heading";
 import { SearchField } from "@/components/search-field";
 import { SelectField } from "@/components/select-field";
 import { useServiceNames } from "@/hooks/use-project-data";
+import { useRefreshTick } from "@/hooks/use-refresh-tick";
 import { displayUnit, formatAxisTick, formatMetricValue } from "@/lib/metric-format";
+import { RANGE_OPTIONS, REFRESH_OPTIONS, rangeLabel, type RangeValue, type RefreshValue } from "@/lib/time-range";
 import type { MetricInfo, MetricPoint, MetricSeries, MetricSeriesData, MetricType } from "@/models/models";
 
-const RANGE_OPTIONS = [
-  { value: "15", label: "Last 15 minutes" },
-  { value: "30", label: "Last 30 minutes" },
-  { value: "60", label: "Last 1 hour" },
-  { value: "180", label: "Last 3 hours" },
-  { value: "360", label: "Last 6 hours" },
-  { value: "720", label: "Last 12 hours" },
-] as const;
-type RangeValue = (typeof RANGE_OPTIONS)[number]["value"];
-
-// How often the metric list and the charts are reloaded (while the tab is visible). Services
-// export metrics every 10–60 s, so refreshing faster than every 5 s would only re-read the same data.
-const REFRESH_OPTIONS = [
-  { value: "-1", label: "No refresh" },
-  { value: "5", label: "Every 5s" },
-  { value: "10", label: "Every 10s" },
-  { value: "15", label: "Every 15s" },
-  { value: "30", label: "Every 30s" },
-  { value: "60", label: "Every 1m" },
-] as const;
-type RefreshValue = (typeof REFRESH_OPTIONS)[number]["value"];
 // One line per series, up to the size of the categorical palette (--series-1 … --series-8).
 const MAX_SERIES = 8;
 
@@ -61,10 +42,6 @@ function metricKey(metric: { service: string; name: string }): string {
 function parseMetricKey(key: string): { service: string; name: string } | null {
   const i = key.lastIndexOf(":");
   return i > 0 && i < key.length - 1 ? { service: key.slice(0, i), name: key.slice(i + 1) } : null;
-}
-
-function rangeLabel(minutes: number): string {
-  return RANGE_OPTIONS.find((option) => Number(option.value) === minutes)?.label.toLowerCase() ?? "";
 }
 
 const TYPE_LABELS: Record<MetricType, string> = {
@@ -94,26 +71,6 @@ function plottedDescription(type: MetricType, stat: HistogramStat): string {
   if (isHistogram(type)) return `${HISTOGRAM_STATS.find((s) => s.key === stat)?.label.toLowerCase()} per interval`;
   if (type === "summary") return "average";
   return "";
-}
-
-// useRefreshTick returns a number that changes every intervalMs while the tab is visible, and as
-// soon as a hidden tab becomes visible again; data loaded with it as a dependency reloads then.
-// A null interval turns automatic refreshing off. refreshNow changes it immediately.
-function useRefreshTick(intervalMs: number | null): [tick: number, refreshNow: () => void] {
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    if (intervalMs === null) return;
-    const refresh = () => {
-      if (!document.hidden) setTick((t) => t + 1);
-    };
-    const id = window.setInterval(refresh, intervalMs);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearInterval(id);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [intervalMs]);
-  return [tick, () => setTick((t) => t + 1)];
 }
 
 interface MetricList {
@@ -519,11 +476,15 @@ function MetricPanel({
   const unit = metric?.unit ?? "";
   const plotted = plottedDescription(type, stat);
 
-  const series = data?.series ?? [];
+  const series = useMemo(() => data?.series ?? [], [data]);
   const slots = useSeriesSlots(series.map((s) => seriesKey(s.attributes)));
+  const { labels, shared } = useMemo(() => seriesLabels(series), [series]);
   const drawn = series
-    .map((s) => ({ series: s, key: seriesKey(s.attributes), slot: slots.get(seriesKey(s.attributes)) }))
-    .filter((s): s is { series: MetricSeries; key: string; slot: number } => s.slot !== undefined);
+    .map((s) => {
+      const key = seriesKey(s.attributes);
+      return { series: s, key, slot: slots.get(key), label: labels.get(key) ?? "" };
+    })
+    .filter((s): s is DrawnSeries => s.slot !== undefined);
   const latest = (s: MetricSeries) => {
     for (let i = s.points.length - 1; i >= 0; i--) {
       const value = valueOf(s.points[i]);
@@ -604,7 +565,7 @@ function MetricPanel({
                 return (
                   <li key={s.key}>
                     <i style={{ background: `var(--series-${s.slot + 1})` }} />
-                    <span title={seriesLabel(s.series.attributes)}>{seriesLabel(s.series.attributes)}</span>
+                    <span title={allAttributes(s.series.attributes)}>{s.label}</span>
                     <b>{formatted ? `${formatted.value} ${formatted.unit}` : "—"}</b>
                   </li>
                 );
@@ -614,6 +575,7 @@ function MetricPanel({
                   {series.length - drawn.length} more series not shown (at most {MAX_SERIES} per chart)
                 </li>
               )}
+              {shared && <li className="shared">All series: {shared}</li>}
             </ul>
           )}
         </>
@@ -626,9 +588,31 @@ function seriesKey(attributes: Record<string, string>): string {
   return JSON.stringify(Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b)));
 }
 
-function seriesLabel(attributes: Record<string, string>): string {
-  const entries = Object.entries(attributes);
-  return entries.length === 0 ? "(no attributes)" : entries.map(([key, value]) => `${key}=${value}`).join(", ");
+function formatAttributes(attributes: Record<string, string>, keys: string[]): string {
+  return keys
+    .filter((key) => key in attributes)
+    .map((key) => `${key}=${attributes[key]}`)
+    .join(", ");
+}
+
+function allAttributes(attributes: Record<string, string>): string {
+  return formatAttributes(attributes, Object.keys(attributes).sort()) || "(no attributes)";
+}
+
+// seriesLabels names each series by the attributes that tell it apart from the others, so labels
+// stay short; the attributes all series share are returned once, as shared.
+function seriesLabels(series: MetricSeries[]): { labels: Map<string, string>; shared: string } {
+  const varying: string[] = [];
+  const common: string[] = [];
+  for (const key of Array.from(new Set(series.flatMap((s) => Object.keys(s.attributes)))).sort()) {
+    // A key missing from some series also tells them apart.
+    const values = new Set(series.map((s) => (key in s.attributes ? s.attributes[key] : "\u0000")));
+    (values.size > 1 ? varying : common).push(key);
+  }
+  const labels = new Map(
+    series.map((s) => [seriesKey(s.attributes), formatAttributes(s.attributes, varying) || "(no attributes)"]),
+  );
+  return { labels, shared: series.length > 1 ? formatAttributes(series[0].attributes, common) : "" };
 }
 
 // useSeriesSlots gives each series a palette slot that it keeps for as long as it is shown, so a
@@ -661,6 +645,8 @@ interface DrawnSeries {
   series: MetricSeries;
   key: string;
   slot: number;
+  // The attributes that tell the series apart from the chart's other series.
+  label: string;
 }
 
 type ChartRow = { time: number } & Record<string, number | undefined>;
@@ -743,7 +729,7 @@ function SeriesChart({
               key={s.key}
               type="linear"
               dataKey={`s${s.slot}`}
-              name={seriesLabel(s.series.attributes)}
+              name={s.label}
               stroke={`var(--series-${s.slot + 1})`}
               strokeWidth={2}
               // A lone point has no line to draw; show it as a dot.
@@ -778,9 +764,9 @@ function SeriesTooltip({
       {values.map(({ s, value }) => {
         const formatted = formatMetricValue(value, unit, perSecond);
         return (
-          <div key={s.key}>
+          <div key={s.key} className={series.length > 1 ? "series-value" : undefined}>
             {series.length > 1 && <i style={{ background: `var(--series-${s.slot + 1})` }} />}
-            {series.length > 1 && <small>{seriesLabel(s.series.attributes)}</small>}
+            {series.length > 1 && <small>{s.label}</small>}
             <b>
               {formatted.value} {formatted.unit}
             </b>

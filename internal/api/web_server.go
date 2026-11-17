@@ -31,6 +31,8 @@ type Searcher interface {
 	SearchLogs(search.SearchLogsOptions) ([]models.Logline, error)
 	ListMetrics(search.ListMetricsOptions) []store.MetricInfo
 	MetricData(search.MetricDataOptions) (search.MetricData, error)
+	ListTraces(search.ListTracesOptions) ([]search.TraceEntry, int)
+	Trace(traceID string, exits []search.ProcessExit) ([]store.Span, []search.ProcessExit, error)
 }
 
 type manager interface {
@@ -97,6 +99,8 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics/series", result.GetMetricSeries).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/traces", result.ListTraces).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/traces/{traceId}", result.GetTrace).Methods(http.MethodGet)
 
 	streamMux := rootMux.PathPrefix("/stream").Subrouter()
 	streamMux.HandleFunc("/logs", result.StreamLogs).Methods(http.MethodGet)
@@ -209,6 +213,8 @@ func (s *WebServer) ListLogs(writer http.ResponseWriter, req *http.Request) {
 			Level:     logs[idx].Level.String(),
 			Service:   logs[idx].Service,
 			Message:   logs[idx].Message,
+			TraceID:   logs[idx].TraceID,
+			SpanID:    logs[idx].SpanID,
 		})
 	}
 
@@ -318,6 +324,159 @@ func (s *WebServer) GetMetricSeries(writer http.ResponseWriter, req *http.Reques
 		response.Series = append(response.Series, apimodels.MetricSeries{Attributes: series.Attributes, Points: points})
 	}
 	apimodels.WriteResponse(writer, http.StatusOK, response)
+}
+
+// Trace list limits: the newest traces are returned when more match.
+const (
+	defaultTraceLimit = 200
+	maxTraceLimit     = 2000
+)
+
+// ListTraces returns trace summaries, newest first. Optional query parameters: from and to (Unix
+// milliseconds; the trace overlaps the range), services (comma-separated; a trace with a span
+// from any of them), status (error or ok), minDuration (milliseconds), q (trace ID prefix, or part
+// of the root operation or a service name) and limit (default 200, at most 2000).
+func (s *WebServer) ListTraces(writer http.ResponseWriter, req *http.Request) {
+	opts, err := parseListTracesRequest(req)
+	if err != nil {
+		apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: err.Error()})
+		return
+	}
+
+	opts.Exits = s.processExits()
+	traces, total := s.searchEngine.ListTraces(opts)
+	response := apimodels.ListTracesResponse{Traces: make([]apimodels.TraceSummary, 0, len(traces)), Total: total}
+	for _, t := range traces {
+		response.Traces = append(response.Traces, apimodels.TraceSummary{
+			TraceID:       t.TraceID,
+			RootName:      t.Root.Name,
+			RootService:   t.Root.Service,
+			RootMissing:   t.RootMissing,
+			Start:         t.Start,
+			DurationMs:    milliseconds(t.End.Sub(t.Start)),
+			SpanCount:     t.SpanCount,
+			ErrorCount:    t.ErrorCount,
+			Services:      t.Services,
+			Interruptions: toInterruptions(t.Interruptions),
+		})
+	}
+	apimodels.WriteResponse(writer, http.StatusOK, response)
+}
+
+func parseListTracesRequest(req *http.Request) (search.ListTracesOptions, error) {
+	query := req.URL.Query()
+	from, to, err := parseTimeRange(req)
+	if err != nil {
+		return search.ListTracesOptions{}, err
+	}
+	opts := search.ListTracesOptions{From: from, To: to, Query: query.Get("q"), Limit: defaultTraceLimit}
+
+	if services := query.Get("services"); services != "" {
+		opts.Services = strings.Split(services, ",")
+	}
+	switch status := query.Get("status"); status {
+	case "":
+	case "error":
+		opts.Status = search.ErrorTraces
+	case "ok":
+		opts.Status = search.OKTraces
+	default:
+		return search.ListTracesOptions{}, fmt.Errorf("status must be error or ok, not %q", status)
+	}
+	if value := query.Get("minDuration"); value != "" {
+		ms, err := strconv.ParseFloat(value, 64)
+		if err != nil || ms < 0 {
+			return search.ListTracesOptions{}, fmt.Errorf("minDuration must be a number of milliseconds, not %q", value)
+		}
+		opts.MinDuration = time.Duration(ms * float64(time.Millisecond))
+	}
+	if value := query.Get("limit"); value != "" {
+		limit, err := strconv.Atoi(value)
+		if err != nil || limit < 1 || limit > maxTraceLimit {
+			return search.ListTracesOptions{}, fmt.Errorf("limit must be between 1 and %d, not %q", maxTraceLimit, value)
+		}
+		opts.Limit = limit
+	}
+	return opts, nil
+}
+
+// GetTrace returns all spans of a trace, sorted by start time.
+func (s *WebServer) GetTrace(writer http.ResponseWriter, req *http.Request) {
+	traceID := mux.Vars(req)["traceId"]
+	spans, interruptions, err := s.searchEngine.Trace(traceID, s.processExits())
+	if errors.Is(err, search.ErrTraceNotFound) {
+		apimodels.WriteResponse(writer, http.StatusNotFound, apimodels.ErrorResponse{
+			Message: fmt.Sprintf("trace %s not found: it was never received, or it has been dropped to make room for newer ones", traceID),
+		})
+		return
+	}
+	if err != nil {
+		log.Debug().Err(err).Msg("could not get the trace")
+		apimodels.WriteResponse(writer, http.StatusInternalServerError, apimodels.ErrorResponse{Message: "Internal Server Error"})
+		return
+	}
+
+	response := apimodels.TraceResponse{
+		TraceID:       strings.ToLower(traceID),
+		Spans:         make([]apimodels.Span, 0, len(spans)),
+		Interruptions: toInterruptions(interruptions),
+	}
+	for _, span := range spans {
+		events := make([]apimodels.SpanEvent, 0, len(span.Events))
+		for _, event := range span.Events {
+			events = append(events, apimodels.SpanEvent{Time: event.Time, Name: event.Name, Attributes: event.Attributes})
+		}
+		response.Spans = append(response.Spans, apimodels.Span{
+			TraceID:       span.TraceID,
+			SpanID:        span.SpanID,
+			ParentSpanID:  span.ParentSpanID,
+			Name:          span.Name,
+			Kind:          span.Kind.String(),
+			Service:       span.Service,
+			Scope:         span.Scope,
+			Start:         span.Start,
+			DurationMs:    milliseconds(span.End.Sub(span.Start)),
+			Status:        span.Status.String(),
+			StatusMessage: span.StatusMessage,
+			Attributes:    span.Attributes,
+			Resource:      span.Resource,
+			Events:        events,
+		})
+	}
+	apimodels.WriteResponse(writer, http.StatusOK, response)
+}
+
+// processExits lists the services that stopped on their own while ldev runs: a crash (non-zero
+// exit, a signal) or a clean exit. Services ldev stopped itself don't count: by then the API is
+// shutting down too.
+func (s *WebServer) processExits() []search.ProcessExit {
+	if s.curator == nil {
+		return nil
+	}
+	var exits []search.ProcessExit
+	for service, status := range s.curator.ServiceStatuses() {
+		if status.StoppedAt.IsZero() || (status.State != project.CrashedState && status.State != project.StoppedState) {
+			continue
+		}
+		exit := search.ProcessExit{Service: service, At: status.StoppedAt, Crashed: status.State == project.CrashedState, Reason: "exited"}
+		if status.Err != nil {
+			exit.Reason = status.Err.Error()
+		}
+		exits = append(exits, exit)
+	}
+	return exits
+}
+
+func toInterruptions(exits []search.ProcessExit) []apimodels.Interruption {
+	result := make([]apimodels.Interruption, 0, len(exits))
+	for _, exit := range exits {
+		result = append(result, apimodels.Interruption{Service: exit.Service, At: exit.At, Crashed: exit.Crashed, Reason: exit.Reason})
+	}
+	return result
+}
+
+func milliseconds(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
 }
 
 func toMetricDescriptor(d store.MetricDescriptor) apimodels.MetricDescriptor {

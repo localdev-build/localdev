@@ -163,3 +163,63 @@ export interface MetricSeriesData {
   metric: MetricInfo;
   series: MetricSeries[];
 }
+
+// One entry of the trace list (GET /api/project/traces).
+export interface TraceSummary {
+  traceId: string;
+  // The root span's operation and service; the earliest span's when rootMissing.
+  rootName: string;
+  rootService: string;
+  // The root span hasn't been received (yet).
+  rootMissing: boolean;
+  // Epoch milliseconds.
+  start: number;
+  durationMs: number;
+  spanCount: number;
+  errorCount: number;
+  services: string[];
+  // Service processes that stopped while the trace was incomplete, probably cutting it short.
+  interruptions: Interruption[];
+}
+
+// A service process that stopped on its own (crashed, or exited) while a trace was in progress:
+// spans it hadn't finished, or hadn't sent yet, were lost.
+export interface Interruption {
+  service: string;
+  // Epoch milliseconds.
+  at: number;
+  // A non-zero exit status or a kill signal; false for a clean exit.
+  crashed: boolean;
+  reason: string;
+}
+
+export type SpanKind = "internal" | "server" | "client" | "producer" | "consumer" | "unspecified";
+export type SpanStatus = "ok" | "error" | "unset";
+
+export interface SpanEvent {
+  // Epoch milliseconds.
+  time: number;
+  name: string;
+  attributes: Record<string, unknown>;
+}
+
+export interface TraceSpan {
+  traceId: string;
+  spanId: string;
+  // Empty for a root span.
+  parentSpanId: string;
+  name: string;
+  kind: SpanKind;
+  service: string;
+  // The instrumentation library that created the span.
+  scope: string;
+  // Epoch milliseconds (with sub-millisecond precision).
+  start: number;
+  durationMs: number;
+  status: SpanStatus;
+  statusMessage: string;
+  attributes: Record<string, unknown>;
+  // Describes the process that reported the span (service.version, host.name, …).
+  resource: Record<string, unknown>;
+  events: SpanEvent[];
+}

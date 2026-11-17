@@ -16,6 +16,7 @@ import (
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -71,12 +72,44 @@ func tickerExample() {
 
 	for {
 		<-ticker.C
-		log.Info().Msg("normal operation")
 		ctx := context.Background()
+		processJob(ctx)
 		counter.Add(ctx, 1)
 		jobDuration.Record(ctx, 5+20*rand.Float64(), metric.WithAttributes(attribute.String("job", "fast")))
 		jobDuration.Record(ctx, 100+400*rand.Float64(), metric.WithAttributes(attribute.String("job", "slow")))
 		queueSize.Add(ctx, rand.Int64N(5)-2)
+	}
+}
+
+// twoClient propagates the trace context to two, so its spans join one's trace.
+var twoClient = &http.Client{Transport: otelhttp.NewTransport(http.DefaultTransport), Timeout: 2 * time.Second}
+
+// processJob is a root span that calls two; it fails when two does.
+func processJob(ctx context.Context) {
+	ctx, span := tracer.Start(ctx, "process-job")
+	defer span.End()
+	log.Info().Ctx(ctx).Msg("normal operation")
+
+	url := os.Getenv("TWO_URL")
+	if url == "" {
+		return
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url+"/roll", nil)
+	if err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return
+	}
+	resp, err := twoClient.Do(req)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		log.Error().Ctx(ctx).Err(err).Msg("could not call two")
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 500 {
+		span.SetStatus(codes.Error, "two failed: "+resp.Status)
+		log.Warn().Ctx(ctx).Msgf("two failed: %s", resp.Status)
 	}
 }
 

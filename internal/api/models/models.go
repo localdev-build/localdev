@@ -8,12 +8,83 @@ type Log struct {
 	Level     string `json:"level"`
 	Service   string `json:"service"`
 	Message   string `json:"message"`
+	// TraceID and SpanID link the log to the span it was written in.
+	TraceID string `json:"trace_id,omitempty"`
+	SpanID  string `json:"span_id,omitempty"`
 }
 
 type ListLogsRequest struct{}
 
 type ListLogsResponse struct {
 	Logs []Log `json:"logs"`
+}
+
+// TraceSummary is one entry of the trace list.
+type TraceSummary struct {
+	TraceID string `json:"traceId"`
+	// RootName and RootService describe the root span. When it hasn't been received (yet),
+	// RootMissing is set and they describe the earliest span instead.
+	RootName    string    `json:"rootName"`
+	RootService string    `json:"rootService"`
+	RootMissing bool      `json:"rootMissing,omitempty"`
+	Start       time.Time `json:"start"`
+	DurationMs  float64   `json:"durationMs"`
+	SpanCount   int       `json:"spanCount"`
+	ErrorCount  int       `json:"errorCount"`
+	Services    []string  `json:"services"`
+	// Interruptions are service processes that stopped while the trace was incomplete, probably
+	// cutting it short: what they hadn't finished, or hadn't sent yet, was lost.
+	Interruptions []Interruption `json:"interruptions,omitempty"`
+}
+
+// Interruption is a service process that stopped on its own while a trace was in progress.
+type Interruption struct {
+	Service string    `json:"service"`
+	At      time.Time `json:"at"`
+	// Crashed is true for a non-zero exit status or a kill signal, false for a clean exit.
+	Crashed bool   `json:"crashed"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+type ListTracesResponse struct {
+	Traces []TraceSummary `json:"traces"`
+	// Total is how many traces matched; Traces holds at most the requested limit of them.
+	Total int `json:"total"`
+}
+
+type Span struct {
+	TraceID      string `json:"traceId"`
+	SpanID       string `json:"spanId"`
+	ParentSpanID string `json:"parentSpanId,omitempty"`
+	Name         string `json:"name"`
+	// Kind is internal, server, client, producer, consumer or unspecified.
+	Kind    string `json:"kind"`
+	Service string `json:"service"`
+	// Scope is the instrumentation library that created the span.
+	Scope      string    `json:"scope,omitempty"`
+	Start      time.Time `json:"start"`
+	DurationMs float64   `json:"durationMs"`
+	// Status is ok, error or unset.
+	Status        string         `json:"status"`
+	StatusMessage string         `json:"statusMessage,omitempty"`
+	Attributes    map[string]any `json:"attributes"`
+	Resource      map[string]any `json:"resource"`
+	Events        []SpanEvent    `json:"events"`
+}
+
+type SpanEvent struct {
+	Time       time.Time      `json:"time"`
+	Name       string         `json:"name"`
+	Attributes map[string]any `json:"attributes"`
+}
+
+type TraceResponse struct {
+	TraceID string `json:"traceId"`
+	// Spans are sorted by start time. A span whose parent isn't among them is an orphan: its
+	// parent hasn't been received (yet).
+	Spans []Span `json:"spans"`
+	// Interruptions: see TraceSummary.
+	Interruptions []Interruption `json:"interruptions,omitempty"`
 }
 
 // MetricDescriptor identifies a metric of a service.

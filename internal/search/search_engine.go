@@ -52,6 +52,8 @@ func mapToLogline(l models.Log) models.Logline {
 		Level:      models.MapToLogLevel(l.SeverityLevel),
 		Message:    l.Message,
 		Service:    l.Service,
+		TraceID:    l.TraceID,
+		SpanID:     l.SpanID,
 		Attributes: l.Attributes,
 	}
 }

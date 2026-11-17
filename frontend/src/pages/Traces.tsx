@@ -1,244 +1,41 @@
 import { useEffect, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 
+import { APIError, GetTrace, ListTraces, type Trace, type TraceList } from "@/api/api";
 import { Icon } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
 import { SearchField } from "@/components/search-field";
+import { SelectField } from "@/components/select-field";
 import { ServiceFilter } from "@/components/service-filter";
 import { SideDrawer } from "@/components/side-drawer";
 import { StatusPill, type PillTone } from "@/components/status-pill";
-import { processStatusLabel, processStatusTone } from "@/lib/process-status";
 import { useServiceNames } from "@/hooks/use-project-data";
-import { capitalize, formatDuration, formatIso, formatShortDate, formatClock } from "@/lib/format";
-import type { ProcessStatus } from "@/models/models";
+import { useRefreshTick } from "@/hooks/use-refresh-tick";
+import { capitalize, formatClock, formatDuration, formatShortDate, isSameDay } from "@/lib/format";
+import { processStatusLabel, processStatusTone } from "@/lib/process-status";
+import { RANGE_OPTIONS, REFRESH_OPTIONS, rangeLabel, type RangeValue, type RefreshValue } from "@/lib/time-range";
+import type { Interruption, ProcessStatus, TraceSpan, TraceSummary } from "@/models/models";
 import { useProjectStore } from "@/stores/projectStore";
 
-type SpanStatus = "ok" | "error";
-
-interface MockSpan {
-  id: string;
-  traceId: string;
-  parentId: string | null;
-  depth: number;
-  service: string;
-  operation: string;
-  startTime: number;
-  duration: number;
-  status: SpanStatus;
-  attributes: Record<string, string>;
-}
-
-interface MockTrace {
-  id: string;
-  rootService: string;
-  rootOperation: string;
-  startTime: number;
-  duration: number;
-  spanCount: number;
-  status: SpanStatus;
-  spans: MockSpan[];
-}
-
-const SERVICE_POOL = [
-  "api-gateway",
-  "auth-service",
-  "user-service",
-  "order-service",
-  "payment-service",
-  "inventory-service",
-  "notification-service",
-  "search-service",
-];
-
-const HTTP_OPS = [
-  "GET /api/users/:id",
-  "POST /api/orders",
-  "GET /api/products",
-  "PUT /api/cart",
-  "DELETE /api/session",
-  "GET /api/search",
-];
-
-const DB_OPS = [
-  "SELECT * FROM users",
-  "INSERT INTO orders",
-  "UPDATE inventory SET qty",
-  "SELECT * FROM products WHERE id = ?",
-  "DELETE FROM sessions",
-];
-
-const CACHE_OPS = ["redis.GET", "redis.SET", "cache.invalidate"];
-const MQ_OPS = ["kafka.Publish", "kafka.Consume", "rabbitmq.Publish"];
-const RPC_OPS = [
-  "grpc.Call AuthService/Validate",
-  "grpc.Call PaymentService/Charge",
-  "grpc.Call InventoryService/Reserve",
-];
-
-const TRACE_COUNT = 60;
-
-const STATUS_TABS: ReadonlyArray<{ key: "all" | SpanStatus; label: string }> = [
+type StatusTab = "all" | "ok" | "error";
+const STATUS_TABS: ReadonlyArray<{ key: StatusTab; label: string }> = [
   { key: "all", label: "All traces" },
   { key: "ok", label: "OK" },
-  { key: "error", label: "ERROR" },
+  { key: "error", label: "Errors" },
 ];
 
-function pick<T>(arr: T[]): T {
-  return arr[Math.floor(Math.random() * arr.length)];
-}
+const DURATION_OPTIONS = [
+  { value: "0", label: "Any duration" },
+  { value: "1", label: "≥ 1 ms" },
+  { value: "10", label: "≥ 10 ms" },
+  { value: "100", label: "≥ 100 ms" },
+  { value: "1000", label: "≥ 1 s" },
+] as const;
+type DurationValue = (typeof DURATION_OPTIONS)[number]["value"];
 
-function randInt(min: number, max: number): number {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
-}
-
-function randFloat(min: number, max: number): number {
-  return Math.random() * (max - min) + min;
-}
-
-function pickOperation(depth: number): string {
-  if (depth === 0) return pick(HTTP_OPS);
-  const kind = pick(["db", "cache", "mq", "rpc", "internal"]);
-  switch (kind) {
-    case "db":
-      return pick(DB_OPS);
-    case "cache":
-      return pick(CACHE_OPS);
-    case "mq":
-      return pick(MQ_OPS);
-    case "rpc":
-      return pick(RPC_OPS);
-    default:
-      return "internal.process";
-  }
-}
-
-let spanIdCounter = 0;
-
-function makeSpan(
-  traceId: string,
-  parentId: string | null,
-  depth: number,
-  service: string,
-  startTime: number,
-  duration: number,
-): MockSpan {
-  spanIdCounter += 1;
-  const isError = Math.random() < (depth === 0 ? 0.04 : 0.05);
-  return {
-    id: `span-${traceId}-${spanIdCounter}`,
-    traceId,
-    parentId,
-    depth,
-    service,
-    operation: pickOperation(depth),
-    startTime,
-    duration,
-    status: isError ? "error" : "ok",
-    attributes: {
-      "span.kind": depth === 0 ? "server" : pick(["client", "internal", "producer", "consumer"]),
-      "net.peer.name": service,
-      "thread.id": String(randInt(1, 24)),
-    },
-  };
-}
-
-function generateChildren(
-  traceId: string,
-  parentId: string,
-  parentStart: number,
-  parentDuration: number,
-  depth: number,
-  parentService: string,
-  services: string[],
-  out: MockSpan[],
-) {
-  if (depth >= 4 || parentDuration < 6) return;
-
-  const maxChildren = Math.max(0, 3 - depth);
-  const childCount = depth === 0 ? randInt(1, Math.max(2, maxChildren + 1)) : randInt(0, maxChildren);
-
-  let cursor = parentStart + parentDuration * 0.05;
-  const envelopeEnd = parentStart + parentDuration * 0.95;
-
-  for (let i = 0; i < childCount; i++) {
-    const remaining = envelopeEnd - cursor;
-    if (remaining < 4) break;
-
-    const duration = Math.max(2, remaining * randFloat(0.15, 0.6));
-    const crossService = Math.random() < 0.35;
-    const service = crossService ? pick(services) : parentService;
-
-    const span = makeSpan(traceId, parentId, depth + 1, service, cursor, duration);
-    out.push(span);
-
-    generateChildren(traceId, span.id, cursor, duration, depth + 1, service, services, out);
-
-    cursor += duration + parentDuration * 0.03;
-  }
-}
-
-function generateMockTrace(services: string[], startTime: number): MockTrace {
-  const traceId = Array.from({ length: 32 }, () => randInt(0, 15).toString(16)).join("");
-  const rootService = pick(services);
-  const rootDuration = randFloat(15, 2400);
-
-  const rootSpan = makeSpan(traceId, null, 0, rootService, startTime, rootDuration);
-  const spans: MockSpan[] = [rootSpan];
-  generateChildren(traceId, rootSpan.id, startTime, rootDuration, 0, rootService, services, spans);
-
-  const status: SpanStatus = spans.some((s) => s.status === "error") ? "error" : "ok";
-
-  return {
-    id: traceId,
-    rootService,
-    rootOperation: rootSpan.operation,
-    startTime,
-    duration: rootDuration,
-    spanCount: spans.length,
-    status,
-    spans,
-  };
-}
-
-function generateMockTraces(services: string[], count: number): MockTrace[] {
-  const pool = services.length > 0 ? services : SERVICE_POOL;
-  const now = Date.now();
-  const traces: MockTrace[] = [];
-  for (let i = 0; i < count; i++) {
-    const startTime = now - randInt(0, 15 * 60 * 1000);
-    traces.push(generateMockTrace(pool, startTime));
-  }
-  return traces.sort((a, b) => b.startTime - a.startTime);
-}
-
-// Depth-first flattening keeps parent/child rows adjacent, which reads better
-// in a waterfall than a plain sort by start time.
-function flattenSpans(spans: MockSpan[]): MockSpan[] {
-  const byParent = new Map<string | null, MockSpan[]>();
-  for (const span of spans) {
-    const siblings = byParent.get(span.parentId) ?? [];
-    siblings.push(span);
-    byParent.set(span.parentId, siblings);
-  }
-  for (const siblings of byParent.values()) {
-    siblings.sort((a, b) => a.startTime - b.startTime);
-  }
-
-  const result: MockSpan[] = [];
-  function visit(parentId: string | null) {
-    for (const span of byParent.get(parentId) ?? []) {
-      result.push(span);
-      visit(span.id);
-    }
-  }
-  visit(null);
-  return result;
-}
-
-function percentile(sortedValues: number[], p: number): number {
-  if (sortedValues.length === 0) return 0;
-  const index = Math.min(sortedValues.length - 1, Math.ceil((p / 100) * sortedValues.length) - 1);
-  return sortedValues[Math.max(0, index)];
-}
+// The newest traces shown; the summary says how many more matched.
+const TRACE_LIMIT = 200;
+const SEARCH_DEBOUNCE_MS = 300;
 
 function collectorPill(status: ProcessStatus): { tone: PillTone; label: string } {
   switch (status) {
@@ -251,78 +48,179 @@ function collectorPill(status: ProcessStatus): { tone: PillTone; label: string }
   }
 }
 
+function percentile(sortedValues: number[], p: number): number {
+  if (sortedValues.length === 0) return 0;
+  const index = Math.min(sortedValues.length - 1, Math.ceil((p / 100) * sortedValues.length) - 1);
+  return sortedValues[Math.max(0, index)];
+}
+
+function useDebounced<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(id);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+// summarize builds a trace-list entry from a trace's spans (for a trace opened by link, which
+// may not be in the list).
+function summarize(traceId: string, { spans, interruptions }: Trace): TraceSummary {
+  const root = spans.find((s) => !s.parentSpanId);
+  const start = Math.min(...spans.map((s) => s.start));
+  const end = Math.max(...spans.map((s) => s.start + s.durationMs));
+  return {
+    traceId,
+    // Spans are sorted by start time, so without a root the earliest span stands in.
+    rootName: (root ?? spans[0]).name,
+    rootService: (root ?? spans[0]).service,
+    rootMissing: root === undefined,
+    start,
+    durationMs: end - start,
+    spanCount: spans.length,
+    errorCount: spans.filter((s) => s.status === "error").length,
+    services: Array.from(new Set(spans.map((s) => s.service))).sort(),
+    interruptions,
+  };
+}
+
+// failed: a span failed, or a service process stopped while the trace was in progress.
+function failed(trace: TraceSummary): boolean {
+  return trace.errorCount > 0 || trace.interruptions.length > 0;
+}
+
+function describeInterruption(i: Interruption): string {
+  const how = i.crashed ? `crashed (${i.reason})` : "exited";
+  return `${i.service} ${how} at ${new Date(i.at).toLocaleTimeString()}`;
+}
+
+interface ListState {
+  list: TraceList | null;
+  error: string | null;
+}
+
 export default function TracesPage() {
   const projectServices = useServiceNames();
   const collectorStatus = useProjectStore((state) => state.status.collector.status);
+  const [searchParams, setSearchParams] = useSearchParams();
+  // A trace opened from a link (?trace=…), e.g. from a log line.
+  const linkedTraceId = searchParams.get("trace")?.toLowerCase() ?? null;
 
-  const [traces, setTraces] = useState<MockTrace[]>([]);
+  const [timeRange, setTimeRange] = useState<RangeValue>("30");
+  const [refresh, setRefresh] = useState<RefreshValue>("10");
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusTab, setStatusTab] = useState<"all" | SpanStatus>("all");
+  const [statusTab, setStatusTab] = useState<StatusTab>("all");
+  const [minDuration, setMinDuration] = useState<DurationValue>("0");
   // null means "all services".
   const [serviceFilter, setServiceFilter] = useState<Set<string> | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [selectedSpan, setSelectedSpan] = useState<{ span: MockSpan; trace: MockTrace } | null>(null);
+  const [selected, setSelected] = useState<{ span: TraceSpan; spans: TraceSpan[] } | null>(null);
+  // Every service seen in a trace so far, so the filter keeps offering services that the
+  // current filter hides.
+  const [seenServices, setSeenServices] = useState<Set<string>>(new Set());
 
-  function regenerate() {
-    const generated = generateMockTraces(projectServices, TRACE_COUNT);
-    setTraces(generated);
-    setServiceFilter(null);
-    setExpanded(new Set(generated.length > 0 ? [generated[0].id] : []));
-    setSelectedSpan(null);
-  }
+  const rangeMinutes = Number(timeRange);
+  const refreshSeconds = Number(refresh);
+  const [tick, refreshNow] = useRefreshTick(refreshSeconds > 0 ? refreshSeconds * 1000 : null);
+  const query = useDebounced(searchQuery, SEARCH_DEBOUNCE_MS);
+  const serviceKey = serviceFilter ? Array.from(serviceFilter).sort().join(",") : null;
 
+  const [state, setState] = useState<ListState>({ list: null, error: null });
   useEffect(() => {
-    regenerate();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectServices]);
+    if (serviceKey === "") {
+      // No service selected: nothing can match.
+      setState({ list: { traces: [], total: 0 }, error: null });
+      return;
+    }
+    let cancelled = false;
+    ListTraces({
+      from: new Date(Date.now() - rangeMinutes * 60_000),
+      services: serviceKey === null ? undefined : serviceKey.split(","),
+      status: statusTab === "all" ? undefined : statusTab,
+      minDurationMs: Number(minDuration),
+      query,
+      limit: TRACE_LIMIT,
+    })
+      .catch((error: unknown) => new APIError(String(error)))
+      .then((result) => {
+        if (cancelled) return;
+        if (result instanceof APIError) {
+          setState((previous) => ({ ...previous, error: result.message || "Could not load traces" }));
+          return;
+        }
+        setState({ list: result, error: null });
+        setSeenServices((previous) => {
+          const added = result.traces.flatMap((t) => t.services).filter((s) => !previous.has(s));
+          return added.length ? new Set([...previous, ...added]) : previous;
+        });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rangeMinutes, serviceKey, statusTab, minDuration, query, tick]);
 
-  const allServices = useMemo(() => {
-    const services = new Set<string>();
-    traces.forEach((t) => t.spans.forEach((s) => services.add(s.service)));
-    return Array.from(services).sort();
-  }, [traces]);
+  const allServices = useMemo(
+    () => Array.from(new Set([...projectServices, ...seenServices])).sort(),
+    [projectServices, seenServices],
+  );
+
+  // A linked trace is fetched on its own: it may be older than the range or filtered out.
+  const [linked, setLinked] = useState<{ id: string; trace: Trace | null; missing: boolean } | null>(null);
+  useEffect(() => {
+    if (!linkedTraceId) {
+      setLinked(null);
+      return;
+    }
+    let cancelled = false;
+    GetTrace(linkedTraceId)
+      .catch((error: unknown) => new APIError(String(error)))
+      .then((result) => {
+        if (cancelled) return;
+        setLinked({ id: linkedTraceId, trace: result instanceof APIError ? null : result, missing: result instanceof APIError });
+      });
+    setExpanded((previous) => new Set([...previous, linkedTraceId]));
+    return () => {
+      cancelled = true;
+    };
+  }, [linkedTraceId]);
 
   function toggleTrace(id: string) {
     setExpanded((previous) => {
       const next = new Set(previous);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }
 
-  const filteredTraces = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return traces.filter((trace) => {
-      if (statusTab !== "all" && trace.status !== statusTab) return false;
-      if (serviceFilter && !trace.spans.some((s) => serviceFilter.has(s.service))) return false;
-      if (query) {
-        return (
-          trace.id.toLowerCase().includes(query) ||
-          trace.rootOperation.toLowerCase().includes(query) ||
-          trace.rootService.toLowerCase().includes(query)
-        );
-      }
-      return true;
-    });
-  }, [traces, statusTab, serviceFilter, searchQuery]);
+  const traces = useMemo(() => state.list?.traces ?? [], [state.list]);
+  const linkedSummary = linked?.trace?.spans.length ? summarize(linked.id, linked.trace) : null;
+  const rows = linkedSummary ? [linkedSummary, ...traces.filter((t) => t.traceId !== linkedSummary.traceId)] : traces;
 
   const summary = useMemo(() => {
-    const durations = filteredTraces.map((t) => t.duration).sort((a, b) => a - b);
-    const total = filteredTraces.length;
-    const errors = filteredTraces.filter((t) => t.status === "error").length;
+    const durations = traces.map((t) => t.durationMs).sort((a, b) => a - b);
+    const errors = traces.filter(failed).length;
     return {
-      total,
-      average: total ? durations.reduce((sum, d) => sum + d, 0) / total : 0,
+      shown: traces.length,
+      total: state.list?.total ?? 0,
+      average: traces.length ? durations.reduce((sum, d) => sum + d, 0) / traces.length : 0,
       p95: percentile(durations, 95),
-      errorRate: total ? (errors / total) * 100 : 0,
+      errorRate: traces.length ? (errors / traces.length) * 100 : 0,
     };
-  }, [filteredTraces]);
+  }, [traces, state.list]);
+
+  const filtered = query.trim() !== "" || statusTab !== "all" || minDuration !== "0" || serviceFilter !== null;
+  let empty: string | null = null;
+  if (!state.list) {
+    empty = state.error ? `Could not load traces: ${state.error}` : "Loading traces…";
+  } else if (rows.length === 0) {
+    empty = filtered
+      ? "No traces match your search or filters."
+      : `No traces in the ${rangeLabel(rangeMinutes)}. Services send traces to localdev over OTLP; ldev sets OTEL_EXPORTER_OTLP_ENDPOINT for them.`;
+  }
 
   const collector = collectorPill(collectorStatus);
+  const now = new Date();
 
   return (
     <div className="page">
@@ -334,7 +232,9 @@ export default function TracesPage() {
       >
         <div className="header-actions">
           <StatusPill tone={collector.tone}>{collector.label}</StatusPill>
-          <button className="button secondary" onClick={regenerate}>
+          <SelectField label="Time range" value={timeRange} options={RANGE_OPTIONS} onChange={setTimeRange} />
+          <SelectField label="Refresh interval" value={refresh} options={REFRESH_OPTIONS} onChange={setRefresh} />
+          <button className="button secondary" onClick={refreshNow}>
             <Icon name="refresh" /> Refresh
           </button>
         </div>
@@ -344,7 +244,7 @@ export default function TracesPage() {
           <SearchField
             value={searchQuery}
             onValueChange={setSearchQuery}
-            placeholder="Search traces by operation, service, or trace ID…"
+            placeholder="Search by trace ID, root operation or service…"
             aria-label="Search traces"
           />
           <div className="level-tabs" role="tablist" aria-label="Trace status">
@@ -360,26 +260,40 @@ export default function TracesPage() {
               </button>
             ))}
           </div>
+          <SelectField label="Minimum duration" value={minDuration} options={DURATION_OPTIONS} onChange={setMinDuration} />
           <ServiceFilter services={allServices} selected={serviceFilter} onChange={setServiceFilter} />
         </div>
         <div className="trace-summary">
           <div>
-            <span>Total traces</span>
-            <b>{summary.total.toLocaleString()}</b>
+            <span>Traces</span>
+            <b>
+              {summary.total.toLocaleString()}
+              {summary.total > summary.shown && <small> · newest {summary.shown} shown</small>}
+            </b>
           </div>
           <div>
             <span>Average duration</span>
-            <b>{summary.total ? formatDuration(summary.average) : "—"}</b>
+            <b>{summary.shown ? formatDuration(summary.average) : "—"}</b>
           </div>
           <div>
             <span>P95 duration</span>
-            <b>{summary.total ? formatDuration(summary.p95) : "—"}</b>
+            <b>{summary.shown ? formatDuration(summary.p95) : "—"}</b>
           </div>
           <div>
-            <span>Error rate</span>
-            <b>{summary.total ? `${summary.errorRate.toFixed(1)}%` : "—"}</b>
+            <span>With errors</span>
+            <b>{summary.shown ? `${summary.errorRate.toFixed(1)}%` : "—"}</b>
           </div>
         </div>
+        {linked?.missing && (
+          <div className="trace-notice">
+            Trace <code>{linked.id}</code> wasn't found: it was never received, or it was dropped to make room for
+            newer traces.
+            <button className="text-button" onClick={() => setSearchParams({}, { replace: true })}>
+              Dismiss
+            </button>
+          </div>
+        )}
+        {state.error && state.list && <div className="trace-notice">Not refreshed: {state.error}</div>}
         <div className="trace-table">
           <div className="trace-row trace-labels">
             <span>Root operation</span>
@@ -390,154 +304,370 @@ export default function TracesPage() {
             <span>Started</span>
             <span />
           </div>
-          {filteredTraces.map((trace) => {
-            const isExpanded = expanded.has(trace.id);
+          {rows.map((trace) => {
+            const isExpanded = expanded.has(trace.traceId);
+            const others = trace.services.filter((s) => s !== trace.rootService).length;
             return (
-              <div className={`trace-entry${isExpanded ? " expanded" : ""}`} key={trace.id}>
-                <button className="trace-row" onClick={() => toggleTrace(trace.id)} aria-expanded={isExpanded}>
+              <div
+                className={`trace-entry${isExpanded ? " expanded" : ""}${trace.traceId === linkedTraceId ? " linked" : ""}`}
+                key={trace.traceId}
+              >
+                <button
+                  className="trace-row"
+                  onClick={() => toggleTrace(trace.traceId)}
+                  aria-expanded={isExpanded}
+                >
                   <span className="trace-operation">
-                    <b>{trace.rootOperation}</b>
-                    <code>{trace.id}</code>
+                    <b>
+                      {trace.rootName || "(unnamed)"}
+                      {trace.rootMissing && (
+                        <small
+                          className="trace-badge"
+                          title="The root span hasn't been received (yet); the earliest span is shown instead."
+                        >
+                          root missing
+                        </small>
+                      )}
+                    </b>
+                    <code>{trace.traceId}</code>
                   </span>
-                  <span className="service-tag">{trace.rootService}</span>
-                  <span className={`trace-status ${trace.status}`}>{trace.status.toUpperCase()}</span>
+                  <span className="trace-services">
+                    <span className="service-tag">{trace.rootService}</span>
+                    {others > 0 && <small title={trace.services.join(", ")}>+{others}</small>}
+                  </span>
+                  <TraceStatus trace={trace} />
                   <span>{trace.spanCount}</span>
-                  <span className="trace-duration">{formatDuration(trace.duration)}</span>
-                  <code>{formatClock(trace.startTime)}</code>
+                  <span className="trace-duration">{formatDuration(trace.durationMs)}</span>
+                  <code title={new Date(trace.start).toLocaleString()}>
+                    {isSameDay(new Date(trace.start), now)
+                      ? formatClock(trace.start)
+                      : `${formatShortDate(trace.start)} ${formatClock(trace.start)}`}
+                  </code>
                   <span className="trace-toggle">
                     <Icon name="chevron" size={15} />
                   </span>
                 </button>
                 {isExpanded && (
-                  <TraceDetail trace={trace} onSelectSpan={(span) => setSelectedSpan({ span, trace })} />
+                  <TraceDetail
+                    trace={trace}
+                    tick={tick}
+                    onSelectSpan={(span, spans) => setSelected({ span, spans })}
+                  />
                 )}
               </div>
             );
           })}
-          {filteredTraces.length === 0 && (
-            <div className="empty">No traces match your current search or filters.</div>
-          )}
+          {empty && <div className="empty">{empty}</div>}
         </div>
       </section>
       <SideDrawer
-        open={selectedSpan !== null}
-        onClose={() => setSelectedSpan(null)}
+        open={selected !== null}
+        onClose={() => setSelected(null)}
         label="Span details"
-        title={selectedSpan?.span.operation ?? ""}
+        title={selected?.span.name ?? ""}
       >
-        {selectedSpan && <SpanDetail span={selectedSpan.span} trace={selectedSpan.trace} />}
+        {selected && <SpanDetail span={selected.span} spans={selected.spans} />}
       </SideDrawer>
     </div>
   );
 }
 
-function TraceDetail({ trace, onSelectSpan }: { trace: MockTrace; onSelectSpan: (span: MockSpan) => void }) {
-  const orderedSpans = useMemo(() => flattenSpans(trace.spans), [trace]);
+// TraceStatus is the trace's outcome. Without its root span a trace is "incomplete", not OK: the
+// root may still be running, or its process died before reporting it (which no span records).
+function TraceStatus({ trace }: { trace: TraceSummary }) {
+  if (trace.interruptions.length > 0) {
+    return (
+      <span className="trace-status error" title={trace.interruptions.map(describeInterruption).join("; ")}>
+        INTERRUPTED
+      </span>
+    );
+  }
+  if (trace.errorCount > 0) {
+    return (
+      <span className="trace-status error">
+        {trace.errorCount} ERROR{trace.errorCount > 1 ? "S" : ""}
+      </span>
+    );
+  }
+  if (trace.rootMissing) {
+    return (
+      <span
+        className="trace-status incomplete"
+        title="The root span hasn't been received: it may still be running, or its process stopped before reporting it."
+      >
+        INCOMPLETE
+      </span>
+    );
+  }
+  return <span className="trace-status ok">OK</span>;
+}
+
+interface WaterfallRow {
+  span: TraceSpan;
+  depth: number;
+  // The span has a parent that hasn't been received (yet).
+  orphan: boolean;
+}
+
+// waterfall orders spans depth-first, so children sit under their parent, siblings by start
+// time. Spans whose parent isn't in the trace are shown at the top level.
+function waterfall(spans: TraceSpan[]): WaterfallRow[] {
+  const ids = new Set(spans.map((s) => s.spanId));
+  const children = new Map<string, TraceSpan[]>();
+  const roots: TraceSpan[] = [];
+  for (const span of spans) {
+    if (span.parentSpanId && ids.has(span.parentSpanId)) {
+      const siblings = children.get(span.parentSpanId) ?? [];
+      siblings.push(span);
+      children.set(span.parentSpanId, siblings);
+    } else {
+      roots.push(span);
+    }
+  }
+  const byStart = (a: TraceSpan, b: TraceSpan) => a.start - b.start;
+
+  const rows: WaterfallRow[] = [];
+  const visited = new Set<string>();
+  function visit(span: TraceSpan, depth: number) {
+    if (visited.has(span.spanId)) return; // guards against a malformed parent cycle
+    visited.add(span.spanId);
+    rows.push({ span, depth, orphan: span.parentSpanId !== "" && !ids.has(span.parentSpanId) });
+    for (const child of (children.get(span.spanId) ?? []).sort(byStart)) visit(child, depth + 1);
+  }
+  for (const root of roots.sort(byStart)) visit(root, 0);
+  return rows;
+}
+
+type DetailState =
+  | { status: "loading" }
+  | { status: "ready"; trace: Trace }
+  | { status: "missing" }
+  | { status: "error"; message: string };
+
+function TraceDetail({
+  trace,
+  tick,
+  onSelectSpan,
+}: {
+  trace: TraceSummary;
+  tick: number;
+  onSelectSpan: (span: TraceSpan, spans: TraceSpan[]) => void;
+}) {
+  const navigate = useNavigate();
+  const [state, setState] = useState<DetailState>({ status: "loading" });
+
+  // Reloaded on refresh: spans of a trace keep arriving from other services.
+  useEffect(() => {
+    let cancelled = false;
+    GetTrace(trace.traceId)
+      .catch((error: unknown) => new APIError(String(error)))
+      .then((result) => {
+        if (cancelled) return;
+        if (!(result instanceof APIError)) setState({ status: "ready", trace: result });
+        else if (result.status === 404) setState({ status: "missing" });
+        else setState((previous) => (previous.status === "ready" ? previous : { status: "error", message: result.message }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [trace.traceId, tick]);
+
+  const spans = useMemo(() => (state.status === "ready" ? state.trace.spans : []), [state]);
+  // The detail is fresher than the list entry: it may know of a crash the list doesn't yet.
+  const interruptions = state.status === "ready" ? state.trace.interruptions : trace.interruptions;
+  const rows = useMemo(() => waterfall(spans), [spans]);
+  const start = spans.length ? Math.min(...spans.map((s) => s.start)) : trace.start;
+  const end = spans.length ? Math.max(...spans.map((s) => s.start + s.durationMs)) : trace.start + trace.durationMs;
+  const total = Math.max(end - start, 0.001);
+
   return (
     <div className="trace-detail">
       <div className="trace-meta">
         <div>
           <span>Trace ID</span>
-          <code>{trace.id}</code>
+          <code>{trace.traceId}</code>
         </div>
         <div>
           <span>Started</span>
           <b>
-            {formatShortDate(trace.startTime)} · {formatClock(trace.startTime)}
+            {formatShortDate(trace.start)} · {formatClock(trace.start)}
           </b>
         </div>
         <div>
           <span>Total duration</span>
-          <b>{formatDuration(trace.duration)}</b>
+          <b>{formatDuration(end - start)}</b>
         </div>
+        <div>
+          <span>Services</span>
+          {/* From the spans once loaded: the list entry may predate spans from other services. */}
+          <b>{(spans.length ? Array.from(new Set(spans.map((s) => s.service))).sort() : trace.services).join(", ")}</b>
+        </div>
+        <button className="text-button" onClick={() => navigate(`/logs?trace=${trace.traceId}`)}>
+          Logs of this trace <Icon name="arrow" size={15} />
+        </button>
       </div>
-      <div className="span-list">
-        <div className="span-scale">
-          {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
-            <span key={fraction}>{formatDuration(trace.duration * fraction)}</span>
-          ))}
+      {interruptions.map((i) => (
+        <div className="trace-interruption" role="alert" key={`${i.service}-${i.at}`}>
+          <Icon name="alert" size={16} />
+          <div>
+            <b>{describeInterruption(i)} while this trace was in progress.</b>
+            <p>
+              Spans it hadn&apos;t finished, or hadn&apos;t sent yet, were lost: that&apos;s why the trace has no root span
+              and may stop early.
+            </p>
+          </div>
+          <button className="text-button" onClick={() => navigate(`/logs?service=${encodeURIComponent(i.service)}`)}>
+            {i.service} logs <Icon name="arrow" size={15} />
+          </button>
         </div>
-        {orderedSpans.map((span) => {
-          const left = ((span.startTime - trace.startTime) / trace.duration) * 100;
-          const width = Math.max(0.6, (span.duration / trace.duration) * 100);
-          return (
-            <button
-              className={`span-row${span.status === "error" ? " error" : ""}`}
-              key={span.id}
-              onClick={() => onSelectSpan(span)}
-              title={`${span.operation} · ${formatDuration(span.duration)}`}
-            >
-              <span className="span-name">
-                <i style={{ marginLeft: `${span.depth * 10}px` }} />
-                <span>
-                  <b>{span.operation}</b>
-                  <small>
-                    {span.service} · {formatDuration(span.duration)}
-                  </small>
+      ))}
+      {state.status === "loading" && <div className="empty">Loading spans…</div>}
+      {state.status === "missing" && (
+        <div className="empty">This trace has been dropped to make room for newer traces.</div>
+      )}
+      {state.status === "error" && <div className="empty">Could not load the spans: {state.message}</div>}
+      {state.status === "ready" && (
+        <div className="span-list">
+          <div className="span-scale">
+            {[0, 0.25, 0.5, 0.75, 1].map((fraction) => (
+              <span key={fraction}>{formatDuration(total * fraction)}</span>
+            ))}
+          </div>
+          {rows.map(({ span, depth, orphan }) => {
+            const left = ((span.start - start) / total) * 100;
+            const width = Math.max(0.4, (span.durationMs / total) * 100);
+            return (
+              <button
+                className={`span-row${span.status === "error" ? " error" : ""}`}
+                key={span.spanId}
+                onClick={() => onSelectSpan(span, spans)}
+                title={`${span.name} · ${span.service} · ${formatDuration(span.durationMs)}`}
+              >
+                <span className="span-name">
+                  <i style={{ marginLeft: `${depth * 12}px` }} />
+                  <span>
+                    <b>{span.name || "(unnamed)"}</b>
+                    <small>
+                      {span.service} · {span.kind} · {formatDuration(span.durationMs)}
+                      {orphan && " · parent not received"}
+                    </small>
+                  </span>
+                  {span.status === "error" && <span className="trace-status error">ERROR</span>}
                 </span>
-                {span.status === "error" && <span className="trace-status error">ERROR</span>}
-              </span>
-              <span className="span-track">
-                <i style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }} />
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span className="span-track">
+                  <i style={{ left: `${left}%`, width: `${Math.min(width, 100 - left)}%` }} />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-function SpanDetail({ span, trace }: { span: MockSpan; trace: MockTrace }) {
+function formatAttributeValue(value: unknown): string {
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+function AttributeList({ attributes }: { attributes: Record<string, unknown> }) {
+  const entries = Object.entries(attributes).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return <b className="muted-value">None</b>;
+  return (
+    <div className="attribute-list">
+      {entries.map(([key, value]) => (
+        <div key={key}>
+          <span>{key}</span>
+          <code>{formatAttributeValue(value)}</code>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function SpanDetail({ span, spans }: { span: TraceSpan; spans: TraceSpan[] }) {
+  const navigate = useNavigate();
+  const parent = spans.find((s) => s.spanId === span.parentSpanId);
+  let parentLabel: string;
+  if (!span.parentSpanId) parentLabel = "— (root span)";
+  else if (parent) parentLabel = `${parent.name} (${span.parentSpanId})`;
+  else parentLabel = `${span.parentSpanId} (not received)`;
+
   return (
     <>
-      <span className={`trace-status ${span.status}`}>{span.status.toUpperCase()}</span>
+      <span className={`trace-status ${span.status === "error" ? "error" : "ok"}`}>{span.status.toUpperCase()}</span>
       <div className="detail-block">
         <label>Operation</label>
-        <h3>{span.operation}</h3>
+        <h3>{span.name || "(unnamed)"}</h3>
       </div>
+      {span.statusMessage && (
+        <div className="detail-block">
+          <label>Status message</label>
+          <code className="span-status-message">{span.statusMessage}</code>
+        </div>
+      )}
       <div className="details-grid">
         <div>
           <label>Service</label>
           <b>{span.service}</b>
         </div>
         <div>
-          <label>Duration</label>
-          <b>{formatDuration(span.duration)}</b>
-        </div>
-        <div>
-          <label>Start time</label>
-          <b>{formatIso(span.startTime)}</b>
-        </div>
-        <div>
           <label>Kind</label>
-          <b>{capitalize(span.attributes["span.kind"] ?? "unknown")}</b>
+          <b>{capitalize(span.kind)}</b>
+        </div>
+        <div>
+          <label>Duration</label>
+          <b>{formatDuration(span.durationMs)}</b>
+        </div>
+        <div>
+          <label>Started</label>
+          <b>{new Date(span.start).toLocaleString()}</b>
         </div>
         <div>
           <label>Span ID</label>
-          <code>{span.id}</code>
+          <code>{span.spanId}</code>
         </div>
         <div>
-          <label>Parent span ID</label>
-          <code>{span.parentId ?? "— (root span)"}</code>
+          <label>Parent span</label>
+          <code>{parentLabel}</code>
+        </div>
+        {span.scope && (
+          <div className="span-2">
+            <label>Instrumentation</label>
+            <code>{span.scope}</code>
+          </div>
+        )}
+        <div className="span-2">
+          <label>Trace ID</label>
+          <code>{span.traceId}</code>
         </div>
       </div>
+      <button className="text-button trace-logs-link" onClick={() => navigate(`/logs?trace=${span.traceId}`)}>
+        Show the logs of this trace <Icon name="arrow" size={15} />
+      </button>
       <div className="detail-block">
         <label>Attributes</label>
-        <div className="attribute-list">
-          {Object.entries(span.attributes).map(([key, value]) => (
-            <div key={key}>
-              <span>{key}</span>
-              <code>{value}</code>
-            </div>
-          ))}
-        </div>
+        <AttributeList attributes={span.attributes} />
       </div>
+      {span.events.length > 0 && (
+        <div className="detail-block">
+          <label>Events</label>
+          <div className="span-events">
+            {span.events.map((event, i) => (
+              <div key={i}>
+                <div>
+                  <b>{event.name}</b>
+                  <small>+{formatDuration(Math.max(0, event.time - span.start))}</small>
+                </div>
+                {Object.keys(event.attributes).length > 0 && <AttributeList attributes={event.attributes} />}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="detail-block">
-        <label>Trace ID</label>
-        <code className="mono" style={{ fontSize: 11, wordBreak: "break-all" }}>
-          {trace.id}
-        </code>
+        <label>Resource (the process that reported the span)</label>
+        <AttributeList attributes={span.resource} />
       </div>
     </>
   );

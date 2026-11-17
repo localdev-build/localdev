@@ -23,7 +23,8 @@ export type IconName =
   | "plus"
   | "terminal"
   | "refresh"
-  | "edit";
+  | "edit"
+  | "alert";
 
 const iconPaths: Record<IconName, ReactNode> = {
   home: (
@@ -104,6 +105,12 @@ const iconPaths: Record<IconName, ReactNode> = {
     <>
       <path d="M20 6v5h-5" />
       <path d="M18.5 16a8 8 0 1 1 1.1-8.2L20 11" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 3 2 20h20z" />
+      <path d="M12 10v4M12 17h.01" />
     </>
   ),
   edit: (

@@ -9,7 +9,12 @@ import {
   type MetricPoint,
   type MetricSeriesData,
   type MetricType,
+  type Interruption,
   type ProcessStatus,
+  type SpanKind,
+  type SpanStatus,
+  type TraceSpan,
+  type TraceSummary,
 } from "../models/models";
 import { parseBackendTimestamp } from "@/lib/format";
 
@@ -180,6 +185,110 @@ export async function GetMetricSeries(
       points: (Array.isArray(series.points) ? series.points : []).filter(isObject).map(toMetricPoint),
     })),
   };
+}
+
+export interface ListTracesOpts extends TimeRange {
+  services?: string[];
+  status?: "ok" | "error";
+  minDurationMs?: number;
+  // Matches the start of a trace ID, or part of the root operation or a service name.
+  query?: string;
+  limit?: number;
+}
+
+export interface TraceList {
+  traces: TraceSummary[];
+  // How many traces matched; traces holds at most the limit of them (the newest).
+  total: number;
+}
+
+export async function ListTraces(opts: ListTracesOpts): Promise<TraceList | APIError> {
+  const params = timeRangeParams(opts);
+  if (opts.services) params.set("services", opts.services.join(","));
+  if (opts.status) params.set("status", opts.status);
+  if (opts.minDurationMs) params.set("minDuration", String(opts.minDurationMs));
+  if (opts.query?.trim()) params.set("q", opts.query.trim());
+  if (opts.limit) params.set("limit", String(opts.limit));
+  const raw = await call(`/api/project/traces?${params}`);
+  if (raw instanceof APIError) return raw;
+
+  return {
+    total: asNumber(raw.total) ?? 0,
+    traces: (Array.isArray(raw.traces) ? raw.traces : []).filter(isObject).map((t) => ({
+      traceId: asString(t.traceId),
+      rootName: asString(t.rootName),
+      rootService: asString(t.rootService),
+      rootMissing: t.rootMissing === true,
+      start: toPreciseTime(t.start),
+      durationMs: asNumber(t.durationMs) ?? 0,
+      spanCount: asNumber(t.spanCount) ?? 0,
+      errorCount: asNumber(t.errorCount) ?? 0,
+      services: Array.isArray(t.services) ? t.services.map(String) : [],
+      interruptions: toInterruptions(t.interruptions),
+    })),
+  };
+}
+
+function toInterruptions(value: unknown): Interruption[] {
+  return (Array.isArray(value) ? value : []).filter(isObject).map((i) => ({
+    service: asString(i.service),
+    at: toPreciseTime(i.at),
+    crashed: i.crashed === true,
+    reason: asString(i.reason),
+  }));
+}
+
+export interface Trace {
+  // Sorted by start time.
+  spans: TraceSpan[];
+  interruptions: Interruption[];
+}
+
+// GetTrace returns the spans of a trace, or an APIError with status 404 when the trace is unknown
+// (never received, or dropped to make room for newer ones).
+export async function GetTrace(traceId: string): Promise<Trace | APIError> {
+  const raw = await call(`/api/project/traces/${encodeURIComponent(traceId)}`);
+  if (raw instanceof APIError) return raw;
+  const spans = (Array.isArray(raw.spans) ? raw.spans : []).filter(isObject).map((s) => ({
+    traceId: asString(s.traceId),
+    spanId: asString(s.spanId),
+    parentSpanId: asString(s.parentSpanId),
+    name: asString(s.name),
+    kind: (SPAN_KINDS.has(asString(s.kind)) ? asString(s.kind) : "unspecified") as SpanKind,
+    service: asString(s.service),
+    scope: asString(s.scope),
+    start: toPreciseTime(s.start),
+    durationMs: asNumber(s.durationMs) ?? 0,
+    status: (["ok", "error"].includes(asString(s.status)) ? asString(s.status) : "unset") as SpanStatus,
+    statusMessage: asString(s.statusMessage),
+    attributes: isObject(s.attributes) ? s.attributes : {},
+    resource: isObject(s.resource) ? s.resource : {},
+    events: (Array.isArray(s.events) ? s.events : []).filter(isObject).map((e) => ({
+      time: toPreciseTime(e.time),
+      name: asString(e.name),
+      attributes: isObject(e.attributes) ? e.attributes : {},
+    })),
+  }));
+  return { spans, interruptions: toInterruptions(raw.interruptions) };
+}
+
+const SPAN_KINDS: ReadonlySet<string> = new Set<SpanKind>([
+  "internal",
+  "server",
+  "client",
+  "producer",
+  "consumer",
+  "unspecified",
+]);
+
+// toPreciseTime parses an RFC 3339 timestamp to epoch milliseconds, keeping the sub-millisecond
+// digits that Date drops: spans are often shorter than a millisecond.
+function toPreciseTime(value: unknown): number {
+  const text = asString(value);
+  const ms = Date.parse(text);
+  if (Number.isNaN(ms)) return NaN;
+  const fraction = /\.(\d+)/.exec(text)?.[1] ?? "";
+  return ms - (ms % 1000) + Number(`0.${fraction || "0"}`) * 1000;
 }
 
 const METRIC_TYPES: ReadonlySet<string> = new Set<MetricType>([

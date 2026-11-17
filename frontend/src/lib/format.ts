@@ -13,9 +13,15 @@ export function formatUptime(ms: number): string {
   return `${seconds}s`;
 }
 
+// formatDuration formats a duration in milliseconds: 420µs, 7.6ms, 120ms, 1.25s, 2.5min.
 export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms)) return "—";
+  if (ms === 0) return "0";
+  if (ms < 1) return `${Math.round(ms * 1000)}µs`;
+  if (ms < 10) return `${ms.toFixed(1)}ms`;
   if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(2)}s`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(2)}s`;
+  return `${(ms / 60_000).toFixed(1)}min`;
 }
 
 const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/;

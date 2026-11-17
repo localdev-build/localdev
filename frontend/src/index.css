@@ -1265,7 +1265,8 @@ code,
 }
 .chart-panel {
   min-height: 300px;
-  overflow: hidden;
+  /* Not hidden: a tooltip near the panel's edge must not be clipped. */
+  overflow: visible;
 }
 .chart-panel.wide {
   grid-column: 1/-1;
@@ -1381,10 +1382,16 @@ code,
   color: var(--text-muted);
 }
 .metric-legend li span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  /* Long attribute values (routes, URLs) wrap rather than being cut off. */
+  overflow-wrap: anywhere;
   font-family: var(--font-mono);
+}
+.metric-legend li.shared {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .metric-legend li b {
   color: var(--text);
@@ -1400,11 +1407,20 @@ code,
   height: 3px;
   border-radius: 2px;
 }
+.metric-tooltip {
+  /* Fits in a chart, so the tooltip is never cut off; long labels wrap instead. */
+  max-width: min(380px, 80vw);
+  white-space: normal;
+}
 .metric-tooltip div {
-  margin-top: 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  margin-top: 6px;
+}
+/* With several series: swatch, label (wrapping), value. */
+.metric-tooltip div.series-value {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
 }
 .metric-tooltip i {
   display: inline-block;
@@ -1413,6 +1429,7 @@ code,
 .metric-tooltip small {
   color: var(--text-muted);
   font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .metric-tooltip b {
   margin: 0 0 0 auto;
@@ -1699,7 +1716,8 @@ button.trace-row:hover {
 .trace-meta {
   margin-bottom: 20px;
   display: grid;
-  grid-template-columns: 1.4fr 1fr 0.7fr;
+  grid-template-columns: 1.4fr 1fr 0.7fr 1fr auto;
+  align-items: end;
   gap: 24px;
 }
 .trace-meta span,
@@ -1749,7 +1767,7 @@ button.trace-row:hover {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--red);
+  background: var(--blue);
 }
 .span-name b,
 .span-name small {
@@ -1777,8 +1795,12 @@ button.trace-row:hover {
   top: 0;
   height: 100%;
   border-radius: 2px;
-  background: var(--red);
+  background: var(--blue);
   opacity: 0.82;
+}
+/* Red is reserved for spans that failed. */
+.span-row.error .span-track i {
+  background: var(--red);
 }
 
 /* Settings */
@@ -2197,6 +2219,102 @@ details[open] summary > svg {
 .trace-logs-link {
   margin-top: 18px;
 }
+.trace-links {
+  margin-top: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+}
+.trace-status.incomplete {
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  color: var(--orange);
+}
+/* A service process stopped while the trace was in progress. */
+.trace-interruption {
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border: 1px solid color-mix(in srgb, var(--red) 40%, var(--line));
+  border-radius: 8px;
+  background: var(--red-soft);
+  color: var(--text);
+  font-size: 13px;
+}
+.trace-interruption > svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+  color: var(--red);
+}
+.trace-interruption p {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.trace-interruption .text-button {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.trace-badge {
+  margin-left: 8px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  color: var(--orange);
+  font-size: 11px;
+  font-weight: 600;
+  vertical-align: 1px;
+}
+.trace-services {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.trace-services small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.trace-entry.linked > .trace-row {
+  box-shadow: inset 3px 0 0 var(--red);
+}
+.trace-notice {
+  padding: 10px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.trace-notice .text-button {
+  margin-left: auto;
+}
+.trace-summary b small {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.span-status-message {
+  display: block;
+  color: var(--red);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.span-events {
+  display: grid;
+  gap: 10px;
+}
+.span-events > div > div:first-child {
+  margin-bottom: 4px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.span-events small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
 .attribute-list {
   display: grid;
   gap: 10px;
@@ -2296,6 +2414,7 @@ button.span-row:hover {
   min-width: 2px;
 }
 .span-row.error .span-name > i {
+  background: var(--red);
   box-shadow: 0 0 0 3px var(--red-soft);
 }
 
