@@ -1,8 +1,6 @@
 import { Project, Binary, CollectorConfig, Log, type CollectorStatus } from "../models/models";
 import { parseBackendTimestamp } from "@/lib/format";
 
-const BACKEND_DOMAIN = "http://localhost:2345";
-
 type RawObject = Record<string, unknown>;
 
 export class APIError {
@@ -107,7 +105,7 @@ function asTelemetryId(value: unknown): string | undefined {
 }
 
 async function call(path: string, init: RequestInit = { method: "GET" }): Promise<RawObject | APIError> {
-  const response = await fetch(`${BACKEND_DOMAIN}${path}`, init);
+  const response = await fetch(path, init);
 
   let body: unknown = null;
   try {

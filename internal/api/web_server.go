@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gorilla/handlers"
 	"github.com/gorilla/mux"
 	apimodels "github.com/localdev-build/localdev/internal/api/models"
 	"github.com/localdev-build/localdev/internal/config"
@@ -53,11 +52,6 @@ func (s *WebServer) Health(writer http.ResponseWriter, _ *http.Request) {
 	apimodels.WriteResponse(writer, http.StatusOK, apimodels.HealthResponse{})
 }
 
-var (
-	corsOrigins = handlers.AllowedOrigins([]string{"*"})
-	corsHeaders = handlers.AllowedMethods([]string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch, http.MethodOptions})
-)
-
 const (
 	// staticFilePrefix is used for the staticFileHandler. If you change the name or the location
 	// of the output directory for static assets, you need to match it here and/or in main.go.
@@ -88,21 +82,24 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	}()
 
 	apiMux := rootMux.PathPrefix("/api").Subrouter()
-	apiMux.HandleFunc("/health", result.Health).Methods(http.MethodGet, http.MethodOptions)
-	apiMux.HandleFunc("/project/collector", result.GetCollectorInfo).Methods(http.MethodGet, http.MethodOptions)
-	apiMux.HandleFunc("/project/info", result.GetProjectInfo).Methods(http.MethodGet, http.MethodOptions)
-	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet, http.MethodOptions)
-	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet, http.MethodOptions)
-	apiMux.HandleFunc("/project/metric/{name}", result.GetMetricData).Methods(http.MethodGet, http.MethodOptions)
+	apiMux.HandleFunc("/health", result.Health).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/collector", result.GetCollectorInfo).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/info", result.GetProjectInfo).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/metric/{name}", result.GetMetricData).Methods(http.MethodGet)
 
 	streamMux := rootMux.PathPrefix("/stream").Subrouter()
-	streamMux.HandleFunc("/logs", result.StreamLogs).Methods(http.MethodGet, http.MethodOptions)
+	streamMux.HandleFunc("/logs", result.StreamLogs).Methods(http.MethodGet)
 
 	staticHandler := staticFileHandler{staticFiles: staticFiles, prefix: staticFilePrefix, indexPath: staticIndexFile}
 	rootMux.PathPrefix("/").Handler(staticHandler)
 
 	result.root = rootMux
-	result.server.Handler = handlers.CORS(corsOrigins, corsHeaders)(rootMux)
+	// No CORS headers on purpose: the UI is served from this same origin, and the API exposes
+	// service environments (often secrets) that other websites must not be able to read.
+	result.handler = allowedHosts(serverAddress, rootMux)
+	result.server.Handler = result.handler
 	return result
 }
 

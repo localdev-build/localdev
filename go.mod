@@ -3,7 +3,6 @@ module github.com/localdev-build/localdev
 go 1.25.3
 
 require (
-	github.com/gorilla/handlers v1.5.2
 	github.com/gorilla/mux v1.8.1
 	github.com/gorilla/websocket v1.5.3
 	github.com/mitchellh/mapstructure v1.5.0
