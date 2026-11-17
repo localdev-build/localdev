@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -44,6 +45,16 @@ func (l LogLevel) String() string {
 }
 
 // MapToLogLevel returns the appropriate level.
+// ParseLogLevel reads a level name (trace, debug, info, warn, error, fatal; any case).
+func ParseLogLevel(name string) (LogLevel, bool) {
+	for level := Trace; level <= Fatal; level++ {
+		if strings.EqualFold(strings.TrimSpace(name), level.String()) {
+			return level, true
+		}
+	}
+	return Invalid, false
+}
+
 func MapToLogLevel(s string) LogLevel {
 	switch s {
 	case "trace":

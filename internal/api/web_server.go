@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,13 +24,14 @@ import (
 	"github.com/localdev-build/localdev/internal/project"
 	"github.com/localdev-build/localdev/internal/search"
 	"github.com/localdev-build/localdev/internal/store"
+	"github.com/localdev-build/localdev/internal/timeparse"
 	"github.com/rs/zerolog/log"
 )
 
 // Searcher provides convenient ways of searching through the in-memory store. It exposes a clean API
 // which is used by the endpoints to search for logs, metrics, and traces.
 type Searcher interface {
-	SearchLogs(search.SearchLogsOptions) ([]models.Logline, error)
+	SearchLogs(search.SearchLogsOptions) ([]models.Logline, int, error)
 	ListMetrics(search.ListMetricsOptions) []store.MetricInfo
 	MetricData(search.MetricDataOptions) (search.MetricData, error)
 	ListTraces(search.ListTracesOptions) ([]search.TraceEntry, int)
@@ -41,6 +44,7 @@ type manager interface {
 	StartedAt() time.Time
 	ServiceStatuses() map[string]project.BinaryStatus
 	CollectorStatus() project.BinaryStatus
+	ServiceOutput(name string, stream project.OutputStream, maxLines int) (project.ServiceOutput, error)
 }
 
 // WebServer serves the static files and also the underlying API.
@@ -96,6 +100,7 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	apiMux.HandleFunc("/project/collector", result.GetCollectorInfo).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/info", result.GetProjectInfo).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/status", result.GetProjectStatus).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/services/{name}/output", result.GetServiceOutput).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics/series", result.GetMetricSeries).Methods(http.MethodGet)
@@ -189,6 +194,16 @@ func toProcessStatus(status project.BinaryStatus) apimodels.ProcessStatus {
 	return result
 }
 
+// Log list limits: the newest logs are returned when more match. The default matches the most
+// the Logs page keeps (MAX_LOGS in Logs.tsx).
+const (
+	defaultLogLimit = 2000
+	maxLogLimit     = 10000
+)
+
+// ListLogs returns logs, newest first. Optional query parameters: from and to (see
+// parseTimeRange), levels and services (comma-separated), trace_id, q (part of the message or of
+// an attribute value) and limit (default 2000, at most 10000).
 func (s *WebServer) ListLogs(writer http.ResponseWriter, req *http.Request) {
 	opts, err := parseListLogsRequest(req)
 	if err != nil {
@@ -196,7 +211,7 @@ func (s *WebServer) ListLogs(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	logs, err := s.searchEngine.SearchLogs(*opts)
+	logs, total, err := s.searchEngine.SearchLogs(*opts)
 	if err != nil {
 		log.Debug().Err(err).Msg("could not search the logs")
 		apimodels.WriteResponse(writer, http.StatusInternalServerError, apimodels.ErrorResponse{
@@ -208,17 +223,18 @@ func (s *WebServer) ListLogs(writer http.ResponseWriter, req *http.Request) {
 	resultLogs := []apimodels.Log{}
 	for idx := range logs {
 		resultLogs = append(resultLogs, apimodels.Log{
-			ID:        logs[idx].ID,
-			Timestamp: logs[idx].Timestamp.Format(time.DateTime),
-			Level:     logs[idx].Level.String(),
-			Service:   logs[idx].Service,
-			Message:   logs[idx].Message,
-			TraceID:   logs[idx].TraceID,
-			SpanID:    logs[idx].SpanID,
+			ID:         logs[idx].ID,
+			Timestamp:  logs[idx].Timestamp.Format(time.DateTime),
+			Level:      logs[idx].Level.String(),
+			Service:    logs[idx].Service,
+			Message:    logs[idx].Message,
+			TraceID:    logs[idx].TraceID,
+			SpanID:     logs[idx].SpanID,
+			Attributes: logs[idx].Attributes,
 		})
 	}
 
-	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ListLogsResponse{Logs: resultLogs})
+	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ListLogsResponse{Logs: resultLogs, Total: total})
 }
 
 func parseListLogsRequest(req *http.Request) (*search.SearchLogsOptions, error) {
@@ -227,30 +243,34 @@ func parseListLogsRequest(req *http.Request) (*search.SearchLogsOptions, error) 
 		return nil, err
 	}
 
-	listOfLogLevel := req.URL.Query().Get("levels")
-	logLevels := []models.LogLevel{}
-	if listOfLogLevel != "" {
-		for rawLevel := range strings.SplitSeq(listOfLogLevel, ",") {
-			level := models.MapToLogLevel(rawLevel)
-			if level != models.Invalid {
-				logLevels = append(logLevels, level)
+	query := req.URL.Query()
+	opts := &search.SearchLogsOptions{
+		From:    fromTime,
+		Until:   toTime,
+		TraceID: query.Get("trace_id"),
+		Query:   query.Get("q"),
+		Limit:   defaultLogLimit,
+	}
+	if levels := query.Get("levels"); levels != "" {
+		for name := range strings.SplitSeq(levels, ",") {
+			level, ok := models.ParseLogLevel(name)
+			if !ok {
+				return nil, fmt.Errorf("unknown log level %q: use trace, debug, info, warn, error or fatal", name)
 			}
+			opts.Levels = append(opts.Levels, level)
 		}
 	}
-
-	listOfServices := req.URL.Query().Get("services")
-	services := []string{}
-
-	if listOfServices != "" {
-		services = strings.Split(listOfServices, ",")
+	if services := query.Get("services"); services != "" {
+		opts.Services = strings.Split(services, ",")
 	}
-
-	return &search.SearchLogsOptions{
-		From:     fromTime,
-		Until:    toTime,
-		Levels:   logLevels,
-		Services: services,
-	}, nil
+	if value := query.Get("limit"); value != "" {
+		limit, err := strconv.Atoi(value)
+		if err != nil || limit < 1 || limit > maxLogLimit {
+			return nil, fmt.Errorf("limit must be between 1 and %d, not %q", maxLogLimit, value)
+		}
+		opts.Limit = limit
+	}
+	return opts, nil
 }
 
 // ListMetrics returns every metric reported by the services. Optional from and to (Unix
@@ -324,6 +344,59 @@ func (s *WebServer) GetMetricSeries(writer http.ResponseWriter, req *http.Reques
 		response.Series = append(response.Series, apimodels.MetricSeries{Attributes: series.Attributes, Points: points})
 	}
 	apimodels.WriteResponse(writer, http.StatusOK, response)
+}
+
+// Service output limits, in lines.
+const (
+	defaultOutputLines = 100
+	maxOutputLines     = 5000
+)
+
+// GetServiceOutput returns the last lines a service wrote. Optional query parameters: stream
+// (stderr, the default, or stdout) and tail (lines; default 100, at most 5000). The response
+// names the file with the whole output.
+func (s *WebServer) GetServiceOutput(writer http.ResponseWriter, req *http.Request) {
+	name := mux.Vars(req)["name"]
+	query := req.URL.Query()
+	stream := project.OutputStream(query.Get("stream"))
+	switch stream {
+	case "":
+		stream = project.Stderr
+	case project.Stderr, project.Stdout:
+	default:
+		apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: fmt.Sprintf("stream must be stderr or stdout, not %q", stream)})
+		return
+	}
+	lines := defaultOutputLines
+	if value := query.Get("tail"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > maxOutputLines {
+			apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: fmt.Sprintf("tail must be between 1 and %d, not %q", maxOutputLines, value)})
+			return
+		}
+		lines = n
+	}
+
+	output, err := s.curator.ServiceOutput(name, stream, lines)
+	if errors.Is(err, project.ErrUnknownService) {
+		services := slices.Sorted(maps.Keys(s.curator.ServiceStatuses()))
+		apimodels.WriteResponse(writer, http.StatusNotFound, apimodels.ErrorResponse{
+			Message: fmt.Sprintf("no service %q; services are: %s", name, strings.Join(services, ", ")),
+		})
+		return
+	}
+	if err != nil {
+		log.Debug().Err(err).Msg("could not read the service output")
+		apimodels.WriteResponse(writer, http.StatusInternalServerError, apimodels.ErrorResponse{Message: "could not read the service output"})
+		return
+	}
+	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ServiceOutputResponse{
+		Service:   output.Service,
+		Stream:    string(output.Stream),
+		Path:      output.Path,
+		Lines:     append([]string{}, output.Lines...),
+		Truncated: output.Truncated,
+	})
 }
 
 // Trace list limits: the newest traces are returned when more match.
@@ -490,18 +563,16 @@ func toMetricDescriptor(d store.MetricDescriptor) apimodels.MetricDescriptor {
 	}
 }
 
-// parseTimeRange reads the optional from and to query parameters (Unix milliseconds).
+// parseTimeRange reads the optional from and to query parameters: a duration ago ("10m",
+// "2h", "1d"), an RFC 3339 time, or Unix milliseconds (what the UI sends).
 func parseTimeRange(req *http.Request) (from, to time.Time, err error) {
+	now := time.Now()
 	parse := func(name string) (time.Time, error) {
-		value := req.URL.Query().Get(name)
-		if value == "" {
-			return time.Time{}, nil
-		}
-		ms, err := strconv.ParseInt(value, 10, 64)
+		t, err := timeparse.Parse(req.URL.Query().Get(name), now)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("%s must be a time in Unix milliseconds: %w", name, err)
+			return time.Time{}, fmt.Errorf("%s: %w", name, err)
 		}
-		return time.UnixMilli(ms), nil
+		return t, nil
 	}
 	if from, err = parse("from"); err != nil {
 		return time.Time{}, time.Time{}, err

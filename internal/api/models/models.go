@@ -9,14 +9,18 @@ type Log struct {
 	Service   string `json:"service"`
 	Message   string `json:"message"`
 	// TraceID and SpanID link the log to the span it was written in.
-	TraceID string `json:"trace_id,omitempty"`
-	SpanID  string `json:"span_id,omitempty"`
+	TraceID    string         `json:"trace_id,omitempty"`
+	SpanID     string         `json:"span_id,omitempty"`
+	Attributes map[string]any `json:"attributes,omitempty"`
 }
 
 type ListLogsRequest struct{}
 
 type ListLogsResponse struct {
+	// Logs are newest first.
 	Logs []Log `json:"logs"`
+	// Total is how many logs matched; Logs holds at most the requested limit of them.
+	Total int `json:"total"`
 }
 
 // TraceSummary is one entry of the trace list.

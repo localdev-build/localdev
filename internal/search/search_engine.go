@@ -1,7 +1,9 @@
 package search
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/localdev-build/localdev/internal/models"
@@ -18,31 +20,56 @@ func NewEngine(store *store.Store) *Engine {
 	return &Engine{store: store}
 }
 
-// SearchLogsOptions provides a convenient way of searching through the logs.
+// SearchLogsOptions filters the logs. Zero values don't filter.
 type SearchLogsOptions struct {
 	Levels   []models.LogLevel
 	Services []string
-	From     time.Time
-	Until    time.Time
+	// TraceID keeps the logs written inside spans of this trace (lowercase hex).
+	TraceID string
+	// Query matches part of the message or of an attribute value (case-insensitive).
+	Query string
+	From  time.Time
+	Until time.Time
+	// Limit caps the number of logs returned (the newest ones).
+	Limit int
 }
 
-// SearchLogs searches the logs with the provided options.
-func (e *Engine) SearchLogs(opts SearchLogsOptions) ([]models.Logline, error) {
-	logs := []models.Logline{}
+// SearchLogs returns the matching logs, newest first, and how many matched before Limit.
+func (e *Engine) SearchLogs(opts SearchLogsOptions) (logs []models.Logline, total int, err error) {
+	logs = []models.Logline{}
+	query := strings.ToLower(strings.TrimSpace(opts.Query))
+	traceID := strings.ToLower(opts.TraceID)
 
-	for l := range e.store.Logs() {
-		if len(opts.Services) != 0 && !slices.Contains(opts.Services, l.Service) {
+	for l := range e.store.Logs() { // newest first
+		line := mapToLogline(l)
+		switch {
+		case len(opts.Services) != 0 && !slices.Contains(opts.Services, line.Service),
+			len(opts.Levels) != 0 && !slices.Contains(opts.Levels, line.Level),
+			traceID != "" && line.TraceID != traceID,
+			!opts.From.IsZero() && line.Timestamp.Before(opts.From),
+			!opts.Until.IsZero() && line.Timestamp.After(opts.Until),
+			query != "" && !logMatches(line, query):
 			continue
 		}
-		if !opts.From.IsZero() && l.Time.Before(opts.From) {
-			continue
+		total++
+		if opts.Limit <= 0 || len(logs) < opts.Limit {
+			logs = append(logs, line)
 		}
-		if !opts.Until.IsZero() && l.Time.After(opts.Until) {
-			continue
-		}
-		logs = append(logs, mapToLogline(l))
 	}
-	return logs, nil
+	return logs, total, nil
+}
+
+// logMatches reports whether the message or an attribute value contains query (lowercase).
+func logMatches(line models.Logline, query string) bool {
+	if strings.Contains(strings.ToLower(line.Message), query) {
+		return true
+	}
+	for _, value := range line.Attributes {
+		if strings.Contains(strings.ToLower(fmt.Sprint(value)), query) {
+			return true
+		}
+	}
+	return false
 }
 
 func mapToLogline(l models.Log) models.Logline {

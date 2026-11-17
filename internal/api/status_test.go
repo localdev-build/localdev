@@ -18,6 +18,7 @@ import (
 type fakeCurator struct {
 	services  map[string]project.BinaryStatus
 	collector project.BinaryStatus
+	outputs   map[string]project.ServiceOutput
 }
 
 func (f fakeCurator) ProjectSpec() *config.ProjectSpec                 { return &config.ProjectSpec{} }
@@ -25,6 +26,17 @@ func (f fakeCurator) CollectorSpec() project.CollectorSpec             { return 
 func (f fakeCurator) StartedAt() time.Time                             { return time.Time{} }
 func (f fakeCurator) ServiceStatuses() map[string]project.BinaryStatus { return f.services }
 func (f fakeCurator) CollectorStatus() project.BinaryStatus            { return f.collector }
+func (f fakeCurator) ServiceOutput(name string, stream project.OutputStream, maxLines int) (project.ServiceOutput, error) {
+	output, ok := f.outputs[name]
+	if !ok {
+		return project.ServiceOutput{}, project.ErrUnknownService
+	}
+	output.Stream = stream
+	if len(output.Lines) > maxLines {
+		output.Lines, output.Truncated = output.Lines[len(output.Lines)-maxLines:], true
+	}
+	return output, nil
+}
 
 func TestGetProjectStatus(t *testing.T) {
 	started := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)

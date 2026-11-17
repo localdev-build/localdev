@@ -128,9 +128,13 @@ func (c *Curator) startService(name string, spec *config.ServiceSpec) *Service {
 		if strings.TrimSpace(spec.Command) == "" {
 			return errors.New("no command configured")
 		}
-		var err error
-		stdout, stderr, err = c.openServiceLogs(name)
-		return err
+		stdoutFile, stderrFile, err := c.openServiceLogs(name)
+		if err != nil {
+			return err
+		}
+		stdout, stderr = stdoutFile, stderrFile
+		service.stdoutPath, service.stderrPath = stdoutFile.Name(), stderrFile.Name()
+		return nil
 	}()
 	service.binary = NewBinary(c.projectSpec.Root(), spec, stdout, stderr)
 	if err != nil {
@@ -149,7 +153,7 @@ func (c *Curator) startService(name string, spec *config.ServiceSpec) *Service {
 }
 
 // openServiceLogs creates the stdout and stderr log files of a service.
-func (c *Curator) openServiceLogs(name string) (stdout, stderr io.WriteCloser, err error) {
+func (c *Curator) openServiceLogs(name string) (stdout, stderr *os.File, err error) {
 	stdoutFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-out.log", name)), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not create the stdout log file: %w", err)
@@ -263,6 +267,9 @@ type Service struct {
 	name        string
 	runningSpec *config.ServiceSpec
 	binary      *Binary
+	// stdoutPath and stderrPath are the files holding the service's output; empty when the
+	// service failed before they were created.
+	stdoutPath, stderrPath string
 }
 
 // Start runs the binary. If it fails to start the binary, it will return an error. This call does not block.

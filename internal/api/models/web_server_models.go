@@ -47,6 +47,19 @@ type ProjectStatusResponse struct {
 	Collector ProcessStatus            `json:"collector"`
 }
 
+// ServiceOutputResponse is the end of what a service wrote to stdout or stderr.
+type ServiceOutputResponse struct {
+	Service string `json:"service"`
+	// Stream is stderr or stdout.
+	Stream string `json:"stream"`
+	// Path is the file with the whole output; empty if the service failed before it existed.
+	Path string `json:"path"`
+	// Lines are the last lines, oldest first; overly long lines are cut.
+	Lines []string `json:"lines"`
+	// Truncated is set when there is more output before Lines.
+	Truncated bool `json:"truncated"`
+}
+
 type HealthResponse struct {
 }
 
