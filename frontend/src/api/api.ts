@@ -5,6 +5,10 @@ import {
   Log,
   ProcessState,
   ProjectStatus,
+  type MetricInfo,
+  type MetricPoint,
+  type MetricSeriesData,
+  type MetricType,
   type ProcessStatus,
 } from "../models/models";
 import { parseBackendTimestamp } from "@/lib/format";
@@ -13,9 +17,12 @@ type RawObject = Record<string, unknown>;
 
 export class APIError {
   message: string;
+  // HTTP status of a failed request; undefined if the request didn't get a response.
+  status?: number;
 
-  constructor(message: string) {
+  constructor(message: string, status?: number) {
     this.message = message;
+    this.status = status;
   }
 }
 
@@ -133,6 +140,94 @@ export async function ListLogs(opts: ListLogsOpts): Promise<ListLogsResponse | A
   return response;
 }
 
+// TimeRange limits a query to [from, to]; both are optional.
+export interface TimeRange {
+  from?: Date;
+  to?: Date;
+}
+
+function timeRangeParams(range: TimeRange): URLSearchParams {
+  const params = new URLSearchParams();
+  if (range.from) params.set("from", range.from.getTime().toString());
+  if (range.to) params.set("to", range.to.getTime().toString());
+  return params;
+}
+
+// ListMetrics returns the metrics with points in the range, sorted by service and name.
+export async function ListMetrics(range: TimeRange): Promise<MetricInfo[] | APIError> {
+  const raw = await call(`/api/project/metrics?${timeRangeParams(range)}`);
+  if (raw instanceof APIError) return raw;
+  return (Array.isArray(raw.metrics) ? raw.metrics : []).filter(isObject).map(toMetricInfo);
+}
+
+// GetMetricSeries returns the series of one metric with their points in the range. It returns an
+// APIError with status 404 when the service hasn't reported the metric (or it has expired).
+export async function GetMetricSeries(
+  service: string,
+  name: string,
+  range: TimeRange,
+): Promise<MetricSeriesData | APIError> {
+  const params = timeRangeParams(range);
+  params.set("service", service);
+  params.set("name", name);
+  const raw = await call(`/api/project/metrics/series?${params}`);
+  if (raw instanceof APIError) return raw;
+
+  return {
+    metric: toMetricInfo(isObject(raw.metric) ? raw.metric : {}),
+    series: (Array.isArray(raw.series) ? raw.series : []).filter(isObject).map((series) => ({
+      attributes: Object.fromEntries(toStringMap(series.attributes)),
+      points: (Array.isArray(series.points) ? series.points : []).filter(isObject).map(toMetricPoint),
+    })),
+  };
+}
+
+const METRIC_TYPES: ReadonlySet<string> = new Set<MetricType>([
+  "gauge",
+  "counter",
+  "updowncounter",
+  "histogram",
+  "exponential_histogram",
+  "summary",
+]);
+
+function toMetricInfo(raw: RawObject): MetricInfo {
+  const type = asString(raw.type);
+  return {
+    service: asString(raw.service),
+    name: asString(raw.name),
+    description: asString(raw.description),
+    unit: asString(raw.unit),
+    type: (METRIC_TYPES.has(type) ? type : "gauge") as MetricType,
+    temporality: asString(raw.temporality),
+    attributeKeys: Array.isArray(raw.attributeKeys) ? raw.attributeKeys.map(String) : [],
+    seriesCount: asNumber(raw.seriesCount) ?? 0,
+    firstPoint: toDate(raw.firstPoint)?.getTime() ?? NaN,
+    lastPoint: toDate(raw.lastPoint)?.getTime() ?? NaN,
+  };
+}
+
+function toMetricPoint(raw: RawObject): MetricPoint {
+  return {
+    time: toDate(raw.time)?.getTime() ?? NaN,
+    value: asNumber(raw.value),
+    increase: asNumber(raw.increase),
+    rate: asNumber(raw.rate),
+    count: asNumber(raw.count),
+    sum: asNumber(raw.sum),
+    avg: asNumber(raw.avg),
+    min: asNumber(raw.min),
+    max: asNumber(raw.max),
+    p50: asNumber(raw.p50),
+    p95: asNumber(raw.p95),
+    p99: asNumber(raw.p99),
+  };
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
 // Trace/span IDs arrive hex-encoded; an empty or all-zero ID means "no span".
 function asTelemetryId(value: unknown): string | undefined {
   const id = asString(value).trim().toLowerCase();
@@ -154,7 +249,7 @@ async function call(path: string, init: RequestInit = { method: "GET" }): Promis
       isObject(body) && typeof body.message === "string" && body.message
         ? body.message
         : `Request failed with status ${response.status}`;
-    return new APIError(message);
+    return new APIError(message, response.status);
   }
 
   if (!isObject(body)) {

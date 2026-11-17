@@ -22,11 +22,9 @@ type Store struct {
 	mu        sync.RWMutex
 	resources map[string]resourceInfo
 
-	metrics *RingBuffer[*metricsv1pb.ResourceMetrics]
+	metrics *metricStore
 	traces  *RingBuffer[*tracesv1pb.ResourceSpans]
-
-	logs     *RingBuffer[models.Log]
-	_metrics *RingBuffer[models.Metric]
+	logs    *RingBuffer[models.Log]
 }
 
 type resourceInfo struct {
@@ -45,15 +43,18 @@ const (
 )
 
 type LogCount = uint
-type MetricCount = uint
+
+// MetricPointCount is how many metric data points are kept, across all series. Each takes 48
+// bytes in a buffer allocated once (histogram buckets are stored separately).
+type MetricPointCount = uint
 type TraceCount = uint
 
 // New returns a new instance of a Store.
-func New(logsSize LogCount, metricsSize MetricCount, traceSize TraceCount) (*Store, error) {
+func New(logsSize LogCount, metricPoints MetricPointCount, traceSize TraceCount) (*Store, error) {
 	if logsSize == 0 {
 		return nil, errors.New("invalid size of the logs buffer")
 	}
-	if metricsSize == 0 {
+	if metricPoints == 0 {
 		return nil, errors.New("invalid size of the metrics buffer")
 	}
 	if traceSize == 0 {
@@ -62,11 +63,9 @@ func New(logsSize LogCount, metricsSize MetricCount, traceSize TraceCount) (*Sto
 
 	return &Store{
 		resources: map[string]resourceInfo{},
-		metrics:   NewRingBuffer[*metricsv1pb.ResourceMetrics](metricsSize),
+		metrics:   newMetricStore(metricPoints),
 		traces:    NewRingBuffer[*tracesv1pb.ResourceSpans](traceSize),
-
-		logs:     NewRingBuffer[models.Log](logsSize),
-		_metrics: NewRingBuffer[models.Metric](metricsSize * 10),
+		logs:      NewRingBuffer[models.Log](logsSize),
 	}, nil
 }
 
@@ -136,47 +135,27 @@ func (s *Store) updateResourceInformation(service string, rt resourceType) {
 	s.resources[service] = info
 }
 
-// AppendMetrics appends the metrics into the underlying store.
+// AppendMetrics stores the data points of the metrics, by service.
 func (s *Store) AppendMetrics(metrics []*metricsv1pb.ResourceMetrics) {
-	for idx := range metrics {
-		if metrics[idx].Resource == nil {
+	for _, resourceMetrics := range metrics {
+		if resourceMetrics.Resource == nil {
 			log.Warn().Msg("dropping metrics with no resource associated with them")
 			continue
 		}
 
-		resourceAttributes := metrics[idx].Resource.Attributes
-		metricsAttributes := map[string]any{}
 		serviceName := "<unknown>"
-		for attributeIdx := range resourceAttributes {
-			key := resourceAttributes[attributeIdx].Key
-			value := resourceAttributes[attributeIdx].Value
-			if key == "service.name" && value != nil {
-				serviceName = value.GetStringValue()
-			}
-			metricsAttributes[key] = models.UnwrapProtoValue(value)
-		}
-
-		log.Debug().Msgf("metrics attributes: %+v", metricsAttributes)
-
-		if metrics[idx].ScopeMetrics != nil {
-			scopedMetrics := metrics[idx].ScopeMetrics
-
-			for _, scopedMetric := range scopedMetrics {
-				for idx := range scopedMetric.Metrics {
-					randID := rand.Int63()
-
-					m := models.MapToMetric(scopedMetric.Metrics[idx])
-					m.ID = fmt.Sprintf("%d", randID)
-					m.Service = serviceName
-					m.Metadata = metricsAttributes
-
-					log.Debug().Msgf("received metric %s %s %s desc: %s", m.Service, m.Name, m.Unit, m.Description)
-
-					s._metrics.Append(m)
-				}
+		for _, attribute := range resourceMetrics.Resource.Attributes {
+			if attribute.Key == "service.name" && attribute.Value != nil {
+				serviceName = attribute.Value.GetStringValue()
 			}
 		}
-		s.metrics.Append(metrics[idx])
+
+		for _, scopeMetrics := range resourceMetrics.ScopeMetrics {
+			for _, metric := range scopeMetrics.Metrics {
+				s.metrics.append(serviceName, metric)
+			}
+		}
+		s.updateResourceInformation(serviceName, metricResource)
 	}
 }
 
@@ -210,9 +189,16 @@ func (s *Store) LogCount() int {
 	return int(s.logs.Count())
 }
 
-// Metrics returns an iterator over the resource metrics in the time descending order.
-func (s *Store) Metrics() iter.Seq[models.Metric] {
-	return s._metrics.All(DescendingOrder)
+// MetricList returns every metric that has a point in [from, to], sorted by service and name.
+// A zero from or to is unbounded.
+func (s *Store) MetricList(from, to time.Time) []MetricInfo {
+	return s.metrics.list(from, to)
+}
+
+// MetricSeries returns all stored points of a metric, one series per set of attribute values.
+// ok is false if the service never reported the metric.
+func (s *Store) MetricSeries(service, name string) (descriptor MetricDescriptor, series []MetricSeries, ok bool) {
+	return s.metrics.series(service, name)
 }
 
 // Traces returns an iterator over the resource spans in the time descending order.
@@ -249,31 +235,17 @@ const (
 	AscendingOrder
 )
 
-// All returns an iterator over the elements of the RingBuffer in the descending order
-// (from the newest to the latest). The elements are snapshotted under lock at call time,
-// so the iterator is safe to use even while the buffer is concurrently appended to.
+// All returns an iterator over the elements of the RingBuffer in the given order. The elements
+// are snapshotted under lock at call time, so the iterator is safe to use even while the buffer
+// is concurrently appended to.
 func (b *RingBuffer[T]) All(order ReturnOrder) iter.Seq[T] {
 	b.mut.RLock()
-	defer b.mut.RUnlock()
-
-	l := uint(len(b.elements))
-	count := b.count
-	oldest := uint(0)
-	if count == l {
-		oldest = b.head
-	}
-
-	snapshot := make([]T, count)
-	if order == AscendingOrder {
-		for i, c := oldest, uint(0); c < count; i, c = (i+1)%l, c+1 {
-			snapshot[c] = b.elements[i]
-		}
-	} else {
-		newest := (oldest + count - 1) % l
-		for i, c := newest, uint(0); c < count; i, c = (i+l-1)%l, c+1 {
-			snapshot[c] = b.elements[i]
-		}
-	}
+	snapshot := make([]T, 0, b.count)
+	b.scan(order, func(el T) bool {
+		snapshot = append(snapshot, el)
+		return true
+	})
+	b.mut.RUnlock()
 
 	return func(yield func(T) bool) {
 		for _, el := range snapshot {
@@ -284,22 +256,62 @@ func (b *RingBuffer[T]) All(order ReturnOrder) iter.Seq[T] {
 	}
 }
 
+// Scan returns an iterator over the elements in the given order without copying them. It holds
+// the read lock for the duration of the loop, so the loop body must not append to the buffer.
+func (b *RingBuffer[T]) Scan(order ReturnOrder) iter.Seq[T] {
+	return func(yield func(T) bool) {
+		b.mut.RLock()
+		defer b.mut.RUnlock()
+		b.scan(order, yield)
+	}
+}
+
+// scan calls yield for each element in the given order until it returns false. The caller holds
+// the lock.
+func (b *RingBuffer[T]) scan(order ReturnOrder, yield func(T) bool) {
+	l := uint(len(b.elements))
+	count := b.count
+	oldest := uint(0)
+	if count == l {
+		oldest = b.head
+	}
+
+	if order == AscendingOrder {
+		for i, c := oldest, uint(0); c < count; i, c = (i+1)%l, c+1 {
+			if !yield(b.elements[i]) {
+				return
+			}
+		}
+		return
+	}
+	newest := (oldest + count + l - 1) % l
+	for i, c := newest, uint(0); c < count; i, c = (i+l-1)%l, c+1 {
+		if !yield(b.elements[i]) {
+			return
+		}
+	}
+}
+
 // NewRingBuffer returns the instance of a ring buffer.
 func NewRingBuffer[T any](size uint) *RingBuffer[T] {
 	return &RingBuffer[T]{elements: make([]T, size)}
 }
 
-// Append adds a latest record to the buffer. If the record is full, it will overwrite the oldest record.
-// This operation does not error out.
-func (b *RingBuffer[T]) Append(element T) {
+// Append adds a latest record to the buffer. If the buffer is full, it overwrites the oldest
+// record and returns it with overwritten set. This operation does not error out.
+func (b *RingBuffer[T]) Append(element T) (oldest T, overwritten bool) {
 	b.mut.Lock()
 	defer b.mut.Unlock()
 	l := uint(len(b.elements))
+	if b.count == l {
+		oldest, overwritten = b.elements[b.head], true
+	}
 	b.elements[b.head] = element // overwrite the existing element
 	b.head = (b.head + 1) % l
 	if b.count < l {
 		b.count++
 	}
+	return oldest, overwritten
 }
 
 // Count returns the number of elements in a ring buffer, or the

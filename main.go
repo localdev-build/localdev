@@ -89,7 +89,9 @@ func run() int {
 	}
 
 	// can not err out as the numbers are currently hardwired,
-	store, _ := store.New(store.LogCount(30_000), store.MetricCount(20_000), store.TraceCount(10_000))
+	// Metrics: 1M points (48 MB) last a 10-hour workday for ~275 series exported every 10 s, or
+	// ~1,650 series at the OTel SDKs' default 60 s; after that the oldest points are overwritten.
+	store, _ := store.New(store.LogCount(30_000), store.MetricPointCount(1_000_000), store.TraceCount(10_000))
 	searchEngine := search.NewEngine(store)
 
 	// The guard stops the services if ldev is killed (SIGKILL) or crashes before stopping them.

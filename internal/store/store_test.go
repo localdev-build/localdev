@@ -130,3 +130,43 @@ func TestRingBufferConcurrentAccess(t *testing.T) {
 	}
 	assert.Equal(t, uint(size), seen)
 }
+
+func TestRingBufferAppendReturnsOverwrittenElement(t *testing.T) {
+	rb := NewRingBuffer[int](2)
+	_, overwritten := rb.Append(1)
+	assert.False(t, overwritten)
+	rb.Append(2)
+	oldest, overwritten := rb.Append(3)
+	assert.True(t, overwritten)
+	assert.Equal(t, 1, oldest)
+	oldest, _ = rb.Append(4)
+	assert.Equal(t, 2, oldest)
+}
+
+func TestRingBufferScan(t *testing.T) {
+	rb := NewRingBuffer[int](3)
+	var empty []int
+	for el := range rb.Scan(DescendingOrder) {
+		empty = append(empty, el)
+	}
+	assert.Empty(t, empty)
+
+	for i := range 5 {
+		rb.Append(i + 1)
+	}
+	var ascending, descending []int
+	for el := range rb.Scan(AscendingOrder) {
+		ascending = append(ascending, el)
+	}
+	for el := range rb.Scan(DescendingOrder) {
+		descending = append(descending, el)
+	}
+	assert.Equal(t, []int{3, 4, 5}, ascending)
+	assert.Equal(t, []int{5, 4, 3}, descending)
+
+	for el := range rb.Scan(AscendingOrder) {
+		assert.Equal(t, 3, el)
+		break // stopping early must release the lock
+	}
+	rb.Append(6)
+}

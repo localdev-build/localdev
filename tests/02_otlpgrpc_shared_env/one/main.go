@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/trace"
 
@@ -30,6 +32,9 @@ var (
 	tracer  = otel.Tracer(name)
 	meter   = otel.Meter(name)
 	counter metric.Int64Counter
+	// One instrument of each other kind, so the Metrics page has every kind to show.
+	jobDuration metric.Float64Histogram
+	queueSize   metric.Int64UpDownCounter
 )
 
 func init() {
@@ -38,6 +43,26 @@ func init() {
 		panic(err)
 	}
 	counter = c
+
+	jobDuration, err = meter.Float64Histogram("demo.job.duration",
+		metric.WithDescription("Duration of the demo jobs"), metric.WithUnit("ms"))
+	if err != nil {
+		panic(err)
+	}
+	queueSize, err = meter.Int64UpDownCounter("demo.queue.size",
+		metric.WithDescription("Jobs waiting in the demo queue"), metric.WithUnit("{job}"))
+	if err != nil {
+		panic(err)
+	}
+	_, err = meter.Float64ObservableGauge("demo.temperature",
+		metric.WithDescription("A made-up temperature"), metric.WithUnit("Cel"),
+		metric.WithFloat64Callback(func(_ context.Context, o metric.Float64Observer) error {
+			o.Observe(20 + 5*rand.Float64())
+			return nil
+		}))
+	if err != nil {
+		panic(err)
+	}
 }
 
 func tickerExample() {
@@ -47,7 +72,11 @@ func tickerExample() {
 	for {
 		<-ticker.C
 		log.Info().Msg("normal operation")
-		counter.Add(context.Background(), 1)
+		ctx := context.Background()
+		counter.Add(ctx, 1)
+		jobDuration.Record(ctx, 5+20*rand.Float64(), metric.WithAttributes(attribute.String("job", "fast")))
+		jobDuration.Record(ctx, 100+400*rand.Float64(), metric.WithAttributes(attribute.String("job", "slow")))
+		queueSize.Add(ctx, rand.Int64N(5)-2)
 	}
 }
 

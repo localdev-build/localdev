@@ -107,3 +107,59 @@ export class Log {
     Object.assign(this, data);
   }
 }
+
+// Kinds of metric, as reported by /api/project/metrics.
+export type MetricType =
+  | "gauge"
+  | "counter"
+  | "updowncounter"
+  | "histogram"
+  | "exponential_histogram"
+  | "summary";
+
+export interface MetricInfo {
+  service: string;
+  name: string;
+  description: string;
+  // UCUM unit as reported by the service ("ms", "By", "{request}", …); may be empty.
+  unit: string;
+  type: MetricType;
+  // "delta" or "cumulative" for counters and histograms; empty otherwise.
+  temporality: string;
+  attributeKeys: string[];
+  seriesCount: number;
+  // Epoch milliseconds of the oldest and newest stored points.
+  firstPoint: number;
+  lastPoint: number;
+}
+
+// A point prepared for charting by the backend. Which fields are set depends on the metric type
+// (see MetricType); missing fields are unknown.
+export interface MetricPoint {
+  // Epoch milliseconds.
+  time: number;
+  // Gauges and up-down counters: the value. Counters: the total.
+  value?: number;
+  // Counters: since the previous point.
+  increase?: number;
+  rate?: number;
+  // Histograms (for the point's interval) and summaries.
+  count?: number;
+  sum?: number;
+  avg?: number;
+  min?: number;
+  max?: number;
+  p50?: number;
+  p95?: number;
+  p99?: number;
+}
+
+export interface MetricSeries {
+  attributes: Record<string, string>;
+  points: MetricPoint[];
+}
+
+export interface MetricSeriesData {
+  metric: MetricInfo;
+  series: MetricSeries[];
+}

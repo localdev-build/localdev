@@ -33,7 +33,7 @@ var (
 )
 
 func init() {
-	c, err := meter.Int64Counter("counter", metric.WithDescription("counter metric description"), metric.WithUnit("puppies/s"))
+	c, err := meter.Int64Counter("counter", metric.WithDescription("counter metric description"), metric.WithUnit("{puppy}"))
 	if err != nil {
 		panic(err)
 	}

@@ -57,6 +57,7 @@ func WriteResponse(writer http.ResponseWriter, httpCode int, response any) {
 		return
 	}
 
+	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(httpCode)
 	writer.Write(responseBytes)
 }

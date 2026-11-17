@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Icon } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
 import { SearchField } from "@/components/search-field";
+import { ServiceFilter } from "@/components/service-filter";
 import { SelectField } from "@/components/select-field";
 import { SideDrawer } from "@/components/side-drawer";
 import { StatusPill } from "@/components/status-pill";
@@ -89,7 +90,6 @@ export default function LogsPage() {
   const [serviceFilter, setServiceFilter] = useState<Set<string> | null>(() =>
     initialService ? new Set([initialService]) : null,
   );
-  const [showFilters, setShowFilters] = useState(!!initialService);
   const [selectedLog, setSelectedLog] = useState<Log | null>(null);
   const lastUntilRef = useRef<number | null>(null);
 
@@ -145,18 +145,6 @@ export default function LogsPage() {
     return Array.from(result);
   }, [serviceNames, logs, initialService]);
 
-  function toggleService(service: string) {
-    setServiceFilter((previous) => {
-      const next = new Set(previous ?? allServices);
-      if (next.has(service)) {
-        next.delete(service);
-      } else {
-        next.add(service);
-      }
-      return allServices.every((name) => next.has(name)) ? null : next;
-    });
-  }
-
   const searchedLogs = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
     return logs.filter((log) => {
@@ -203,7 +191,6 @@ export default function LogsPage() {
     setSelectedLog(null);
   }
 
-  const activeFilterCount = serviceFilter ? serviceFilter.size : 0;
 
   return (
     <div className="page logs-page">
@@ -251,42 +238,8 @@ export default function LogsPage() {
               </button>
             ))}
           </div>
-          <button
-            className={`button secondary${showFilters ? " toggled" : ""}`}
-            onClick={() => setShowFilters((value) => !value)}
-            aria-expanded={showFilters}
-          >
-            <Icon name="filter" /> Filters
-            {activeFilterCount > 0 && <span className="count">{activeFilterCount}</span>}
-          </button>
+          <ServiceFilter services={allServices} selected={serviceFilter} onChange={setServiceFilter} />
         </div>
-        {showFilters && (
-          <div className="filter-bar">
-            <div className="service-filters" aria-label="Filter logs by service">
-              <span>Services</span>
-              {allServices.length === 0 && <p>No services available</p>}
-              {allServices.map((service) => {
-                const active = !serviceFilter || serviceFilter.has(service);
-                return (
-                  <button
-                    key={service}
-                    className={active ? "active" : ""}
-                    aria-pressed={active}
-                    onClick={() => toggleService(service)}
-                  >
-                    <i />
-                    {service}
-                  </button>
-                );
-              })}
-            </div>
-            {serviceFilter && (
-              <button className="text-button" onClick={() => setServiceFilter(null)}>
-                Show all services
-              </button>
-            )}
-          </div>
-        )}
         <div className="log-table">
           <div className="log-row log-labels">
             <span>Timestamp</span>

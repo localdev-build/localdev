@@ -21,6 +21,7 @@ import (
 	"github.com/localdev-build/localdev/internal/models"
 	"github.com/localdev-build/localdev/internal/project"
 	"github.com/localdev-build/localdev/internal/search"
+	"github.com/localdev-build/localdev/internal/store"
 	"github.com/rs/zerolog/log"
 )
 
@@ -28,8 +29,8 @@ import (
 // which is used by the endpoints to search for logs, metrics, and traces.
 type Searcher interface {
 	SearchLogs(search.SearchLogsOptions) ([]models.Logline, error)
-	SearchMetrics(search.SearchMetricsOptions) ([]models.Metric, error)
-	GetMetricData(search.GetMetricDataOptions) (models.Metric, error)
+	ListMetrics(search.ListMetricsOptions) []store.MetricInfo
+	MetricData(search.MetricDataOptions) (search.MetricData, error)
 }
 
 type manager interface {
@@ -95,7 +96,7 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	apiMux.HandleFunc("/project/status", result.GetProjectStatus).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet)
-	apiMux.HandleFunc("/project/metric/{name}", result.GetMetricData).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/metrics/series", result.GetMetricSeries).Methods(http.MethodGet)
 
 	streamMux := rootMux.PathPrefix("/stream").Subrouter()
 	streamMux.HandleFunc("/logs", result.StreamLogs).Methods(http.MethodGet)
@@ -184,36 +185,6 @@ func toProcessStatus(status project.BinaryStatus) apimodels.ProcessStatus {
 	return result
 }
 
-func (s *WebServer) GetMetricData(writer http.ResponseWriter, req *http.Request) {
-	opts, err := parseGetMetricData(req)
-	if err != nil {
-		apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: err.Error()})
-		return
-	}
-
-	_, err = s.searchEngine.GetMetricData(*opts)
-	if err != nil {
-		log.Debug().Err(err).Msg("could not search metric data")
-		apimodels.WriteResponse(writer, http.StatusInternalServerError, apimodels.ErrorResponse{
-			Message: "Internal Server Error",
-		})
-		return
-	}
-
-	result := []apimodels.MetricData{}
-
-	apimodels.WriteResponse(writer, http.StatusOK, apimodels.GetMetricDataResponse{Data: result})
-}
-
-func parseGetMetricData(req *http.Request) (*search.GetMetricDataOptions, error) {
-	vars := mux.Vars(req)
-	name, ok := vars["name"]
-	if !ok {
-		return nil, errors.New("no name for the metric provided")
-	}
-	return &search.GetMetricDataOptions{Name: name}, nil
-}
-
 func (s *WebServer) ListLogs(writer http.ResponseWriter, req *http.Request) {
 	opts, err := parseListLogsRequest(req)
 	if err != nil {
@@ -245,15 +216,9 @@ func (s *WebServer) ListLogs(writer http.ResponseWriter, req *http.Request) {
 }
 
 func parseListLogsRequest(req *http.Request) (*search.SearchLogsOptions, error) {
-	fromTime, err := mapStringToTime(req.URL.Query().Get("from")) // is in the millis
+	fromTime, toTime, err := parseTimeRange(req)
 	if err != nil {
-		log.Debug().Err(err).Caller().Msg("could not parse the 'from' time")
-		return nil, fmt.Errorf("could not parse the 'from' time: %w", err)
-	}
-	toTime, err := mapStringToTime(req.URL.Query().Get("to")) // is in the millis
-	if err != nil {
-		log.Debug().Err(err).Caller().Msg("could not parse the 'to' time")
-		return nil, fmt.Errorf("could not parse the 'to' time: %w", err)
+		return nil, err
 	}
 
 	listOfLogLevel := req.URL.Query().Get("levels")
@@ -282,79 +247,110 @@ func parseListLogsRequest(req *http.Request) (*search.SearchLogsOptions, error) 
 	}, nil
 }
 
+// ListMetrics returns every metric reported by the services. Optional from and to (Unix
+// milliseconds) keep only metrics with points in that range.
 func (s *WebServer) ListMetrics(writer http.ResponseWriter, req *http.Request) {
-	includeMetadata := req.URL.Query().Get("metadata") != ""
-	fromTime, err := mapStringToTime(req.URL.Query().Get("from")) // time in millis.
+	from, to, err := parseTimeRange(req)
 	if err != nil {
-		log.Debug().Err(err).Caller().Msg("could not parse the 'from' time")
 		apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: err.Error()})
 		return
 	}
-	toTime, err := mapStringToTime(req.URL.Query().Get("to")) // time in millis.
+
+	metrics := s.searchEngine.ListMetrics(search.ListMetricsOptions{From: from, To: to})
+	result := make([]apimodels.MetricInfo, 0, len(metrics))
+	for _, m := range metrics {
+		result = append(result, apimodels.MetricInfo{
+			MetricDescriptor: toMetricDescriptor(m.MetricDescriptor),
+			AttributeKeys:    m.AttributeKeys,
+			SeriesCount:      m.SeriesCount,
+			FirstPoint:       m.FirstPoint,
+			LastPoint:        m.LastPoint,
+		})
+	}
+	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ListMetricsResponse{Metrics: result})
+}
+
+// GetMetricSeries returns the series of one metric (query parameters service and name), with
+// points in the optional from–to range (Unix milliseconds). The name is a query parameter, not a
+// path segment, because metric names may contain "/".
+func (s *WebServer) GetMetricSeries(writer http.ResponseWriter, req *http.Request) {
+	service, name := req.URL.Query().Get("service"), req.URL.Query().Get("name")
+	if service == "" || name == "" {
+		apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: "service and name are required"})
+		return
+	}
+	from, to, err := parseTimeRange(req)
 	if err != nil {
-		log.Debug().Err(err).Caller().Msg("could not parse the 'to' time")
 		apimodels.WriteResponse(writer, http.StatusBadRequest, apimodels.ErrorResponse{Message: err.Error()})
 		return
 	}
-	metrics, err := s.searchEngine.SearchMetrics(search.SearchMetricsOptions{
-		From: fromTime,
-		To:   toTime,
-	})
-	if err != nil {
-		apimodels.WriteResponse(writer, http.StatusInternalServerError, apimodels.ErrorResponse{
-			Message: fmt.Sprintf("could not list metrics: %s", err),
+
+	data, err := s.searchEngine.MetricData(search.MetricDataOptions{Service: service, Name: name, From: from, To: to})
+	if errors.Is(err, search.ErrMetricNotFound) {
+		apimodels.WriteResponse(writer, http.StatusNotFound, apimodels.ErrorResponse{
+			Message: fmt.Sprintf("service %q has not reported a metric named %q", service, name),
 		})
 		return
 	}
-
-	resultMetrics := []apimodels.Metric{}
-	for idx, m := range metrics {
-		resultMetrics = append(resultMetrics, mapMetric(m))
-		if !includeMetadata {
-			resultMetrics[idx].Attributes = nil
-		}
+	if err != nil {
+		log.Debug().Err(err).Msg("could not get the metric data")
+		apimodels.WriteResponse(writer, http.StatusInternalServerError, apimodels.ErrorResponse{Message: "Internal Server Error"})
+		return
 	}
 
-	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ListMetricsResponse{Metrics: resultMetrics})
+	response := apimodels.MetricSeriesResponse{
+		Metric: toMetricDescriptor(data.Metric),
+		Series: make([]apimodels.MetricSeries, 0, len(data.Series)),
+	}
+	for _, series := range data.Series {
+		points := make([]apimodels.MetricPoint, 0, len(series.Points))
+		for _, p := range series.Points {
+			point := apimodels.MetricPoint{
+				Time: p.Time, Value: p.Value, Increase: p.Increase, Rate: p.Rate,
+				Count: p.Count, Sum: p.Sum, Avg: p.Avg, Min: p.Min, Max: p.Max,
+				P50: p.P50, P95: p.P95, P99: p.P99, Bounds: p.Bounds, Counts: p.Counts,
+			}
+			for _, q := range p.Quantiles {
+				point.Quantiles = append(point.Quantiles, apimodels.Quantile{Quantile: q.Quantile, Value: q.Value})
+			}
+			points = append(points, point)
+		}
+		response.Series = append(response.Series, apimodels.MetricSeries{Attributes: series.Attributes, Points: points})
+	}
+	apimodels.WriteResponse(writer, http.StatusOK, response)
 }
 
-func mapStringToTime(s string) (time.Time, error) {
-	if s != "" {
-		fromValue, err := strconv.ParseUint(s, 10, 64)
+func toMetricDescriptor(d store.MetricDescriptor) apimodels.MetricDescriptor {
+	return apimodels.MetricDescriptor{
+		Service:     d.Service,
+		Name:        d.Name,
+		Description: d.Description,
+		Unit:        d.Unit,
+		Type:        d.Kind.String(),
+		Temporality: d.Temporality.String(),
+	}
+}
+
+// parseTimeRange reads the optional from and to query parameters (Unix milliseconds).
+func parseTimeRange(req *http.Request) (from, to time.Time, err error) {
+	parse := func(name string) (time.Time, error) {
+		value := req.URL.Query().Get(name)
+		if value == "" {
+			return time.Time{}, nil
+		}
+		ms, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {
-			return time.Time{}, fmt.Errorf("could not parse 'from': %w", err)
+			return time.Time{}, fmt.Errorf("%s must be a time in Unix milliseconds: %w", name, err)
 		}
-		fromValueSeconds := fromValue / 1000
-		fromValueMillis := fromValue % 1000
-		return time.Unix(int64(fromValueSeconds), int64(fromValueMillis)), nil
+		return time.UnixMilli(ms), nil
 	}
-	return time.Time{}, errors.New("no value provided for time")
-}
-
-func mapMetric(m models.Metric) apimodels.Metric {
-	metricType := "invalid"
-	switch m.Value.(type) {
-	case *models.SummaryData:
-		metricType = "summary"
-	case *models.SumData:
-		metricType = "sum"
-	case *models.HistogramData:
-		metricType = "historgram"
-	case *models.GaugeData:
-		metricType = "gauge"
-	case *models.ExponentialHistogramData:
-		metricType = "exponential_historgram"
+	if from, err = parse("from"); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
-
-	return apimodels.Metric{
-		ID:         m.ID,
-		Name:       m.Name,
-		Service:    m.Service,
-		Attributes: m.Metadata,
-		Timestamp:  m.Timestamp,
-		Unit:       m.Unit,
-		Type:       metricType,
+	if to, err = parse("to"); err != nil {
+		return time.Time{}, time.Time{}, err
 	}
+	return from, to, nil
 }
 
 type staticFileHandler struct {

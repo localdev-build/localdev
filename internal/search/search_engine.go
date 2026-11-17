@@ -1,7 +1,6 @@
 package search
 
 import (
-	"errors"
 	"slices"
 	"time"
 
@@ -55,38 +54,4 @@ func mapToLogline(l models.Log) models.Logline {
 		Service:    l.Service,
 		Attributes: l.Attributes,
 	}
-}
-
-type SearchMetricsOptions struct {
-	Name     string
-	Services []string
-	From     time.Time
-	To       time.Time
-}
-
-// SearchMetrics searches the metrics with the provided options.
-func (e Engine) SearchMetrics(opts SearchMetricsOptions) ([]models.Metric, error) {
-	metrics := []models.Metric{}
-	for m := range e.store.Metrics() {
-		if opts.Name != "" && opts.Name != m.Name {
-			continue
-		}
-		if len(opts.Services) != 0 && !slices.Contains(opts.Services, m.Service) {
-			continue
-		}
-		metrics = append(metrics, m)
-	}
-	return metrics, nil
-}
-
-type GetMetricDataOptions struct {
-	Name    string
-	Service string
-	From    time.Time
-	To      time.Time
-}
-
-// GetMetricData returns data points for a specific metric.
-func (e Engine) GetMetricData(opts GetMetricDataOptions) (models.Metric, error) {
-	return models.Metric{}, errors.New("not implemented")
 }

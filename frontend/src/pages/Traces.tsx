@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
 import { SearchField } from "@/components/search-field";
+import { ServiceFilter } from "@/components/service-filter";
 import { SideDrawer } from "@/components/side-drawer";
 import { StatusPill, type PillTone } from "@/components/status-pill";
 import { processStatusLabel, processStatusTone } from "@/lib/process-status";
@@ -259,7 +260,6 @@ export default function TracesPage() {
   const [statusTab, setStatusTab] = useState<"all" | SpanStatus>("all");
   // null means "all services".
   const [serviceFilter, setServiceFilter] = useState<Set<string> | null>(null);
-  const [showFilters, setShowFilters] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [selectedSpan, setSelectedSpan] = useState<{ span: MockSpan; trace: MockTrace } | null>(null);
 
@@ -281,18 +281,6 @@ export default function TracesPage() {
     traces.forEach((t) => t.spans.forEach((s) => services.add(s.service)));
     return Array.from(services).sort();
   }, [traces]);
-
-  function toggleService(service: string) {
-    setServiceFilter((previous) => {
-      const next = new Set(previous ?? allServices);
-      if (next.has(service)) {
-        next.delete(service);
-      } else {
-        next.add(service);
-      }
-      return allServices.every((name) => next.has(name)) ? null : next;
-    });
-  }
 
   function toggleTrace(id: string) {
     setExpanded((previous) => {
@@ -335,7 +323,6 @@ export default function TracesPage() {
   }, [filteredTraces]);
 
   const collector = collectorPill(collectorStatus);
-  const activeFilterCount = serviceFilter ? serviceFilter.size : 0;
 
   return (
     <div className="page">
@@ -373,42 +360,8 @@ export default function TracesPage() {
               </button>
             ))}
           </div>
-          <button
-            className={`button secondary${showFilters ? " toggled" : ""}`}
-            onClick={() => setShowFilters((value) => !value)}
-            aria-expanded={showFilters}
-          >
-            <Icon name="filter" /> Filters
-            {activeFilterCount > 0 && <span className="count">{activeFilterCount}</span>}
-          </button>
+          <ServiceFilter services={allServices} selected={serviceFilter} onChange={setServiceFilter} />
         </div>
-        {showFilters && (
-          <div className="filter-bar">
-            <div className="service-filters" aria-label="Filter traces by service">
-              <span>Services</span>
-              {allServices.length === 0 && <p>No services available</p>}
-              {allServices.map((service) => {
-                const active = !serviceFilter || serviceFilter.has(service);
-                return (
-                  <button
-                    key={service}
-                    className={active ? "active" : ""}
-                    aria-pressed={active}
-                    onClick={() => toggleService(service)}
-                  >
-                    <i />
-                    {service}
-                  </button>
-                );
-              })}
-            </div>
-            {serviceFilter && (
-              <button className="text-button" onClick={() => setServiceFilter(null)}>
-                Show all services
-              </button>
-            )}
-          </div>
-        )}
         <div className="trace-summary">
           <div>
             <span>Total traces</span>
