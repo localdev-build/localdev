@@ -9,7 +9,7 @@ import { useProjectStore } from "@/stores/projectStore";
 // useCrashNotifications shows a toast when a service or the collector goes down (crashes, or
 // fails to start) while the UI is watching. Processes that were already down when the UI first
 // loaded aren't announced; the dashboard shows them. Toasts stay until dismissed, and a service
-// that goes down again replaces its previous toast.
+// that goes down again replaces its previous toast, and one that is running again removes it.
 export function useCrashNotifications() {
   const navigate = useNavigate();
 
@@ -19,6 +19,9 @@ export function useCrashNotifications() {
         if (state.status === previous.status) return;
 
         for (const [name, current] of state.status.services) {
+          if (isDown(previous.status.services.get(name)?.status) && current.status === "running") {
+            toast.dismiss(`process-down-${name}`);
+          }
           if (wentDown(previous.status.services.get(name), current)) {
             toast.error(current.status === "failed" ? `${name} could not start` : `${name} crashed`, {
               id: `process-down-${name}`,

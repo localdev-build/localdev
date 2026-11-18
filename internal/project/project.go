@@ -31,11 +31,23 @@ type Curator struct {
 	collectorStdout *os.File
 	startedAt       time.Time
 
-	// mu guards the fields Start sets while the web server may already be reading them.
+	// saveMu makes saving and discarding environment edits run one at a time.
+	saveMu sync.Mutex
+
+	// mu guards the fields below, which change while the web server is reading them.
 	mu          sync.RWMutex
 	runningSpec *config.ProjectSpec
 	collector   *Collector
 	project     map[string]*Service // services by name
+	// editedEnvironment is what services get when they next start; savedEnvironment is what the
+	// Projectfile holds, as of projectfileRevision.
+	editedEnvironment, savedEnvironment config.ProjectEnvironment
+	projectfileRevision                 config.ProjectfileRevision
+	// restarting holds the services being restarted right now.
+	restarting map[string]struct{}
+	// pastRuns holds how the earlier runs of restarted services ended, oldest first.
+	pastRuns     map[string][]BinaryStatus
+	shuttingDown bool
 }
 
 // NewCurator creates a new instance of Curator. processGuard may be nil; see Curator.processGuard.
@@ -58,6 +70,12 @@ func NewCurator(project *config.ProjectSpec, processGuard *guard.Guard) (*Curato
 		startedAt:       time.Now(),
 		collectorStdout: stdout,
 		project:         map[string]*Service{},
+
+		editedEnvironment:   project.ProjectEnvironment(),
+		savedEnvironment:    project.ProjectEnvironment(),
+		projectfileRevision: project.Revision(),
+		restarting:          map[string]struct{}{},
+		pastRuns:            map[string][]BinaryStatus{},
 	}, nil
 }
 
@@ -99,23 +117,33 @@ func (c *Curator) Start() error {
 		log.Debug().Msg("collector has terminated successfully.")
 	}()
 
+	c.startServices()
+	return nil
+}
+
+// startServices starts every service with the current environment.
+func (c *Curator) startServices() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	runningSpecs := map[string]*config.ServiceSpec{}
 	services := map[string]*Service{}
-	for name, spec := range c.projectSpec.ServiceSpecs() {
-		runningSpec := &config.ServiceSpec{
-			Name:        name,
-			Command:     spec.Command,
-			Environment: c.prepareEnvironmentVariables(name, c.projectSpec.Environment, spec.Environment),
-		}
+	for name := range c.projectSpec.ServiceSpecs() {
+		runningSpec := c.serviceRunSpec(name)
 		runningSpecs[name] = runningSpec
 		services[name] = c.startService(name, runningSpec)
 	}
-
-	c.mu.Lock()
 	c.project = services
-	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), c.projectSpec.Environment, runningSpecs)
-	c.mu.Unlock()
-	return nil
+	c.runningSpec = config.ProjectSpecFromServices(c.projectSpec.Root(), c.editedEnvironment.Shared, runningSpecs)
+}
+
+// serviceRunSpec is what a service runs with if started now. c.mu must be held.
+func (c *Curator) serviceRunSpec(name string) *config.ServiceSpec {
+	return &config.ServiceSpec{
+		Name:        name,
+		Command:     c.projectSpec.ServiceSpecs()[name].Command,
+		Environment: c.prepareEnvironmentVariables(name, c.editedEnvironment.Shared, c.editedEnvironment.Services[name]),
+	}
 }
 
 // startService starts one service. A service that can't be started is still returned, in the
@@ -152,13 +180,14 @@ func (c *Curator) startService(name string, spec *config.ServiceSpec) *Service {
 	return service
 }
 
-// openServiceLogs creates the stdout and stderr log files of a service.
+// openServiceLogs opens the stdout and stderr log files of a service. A restarted service appends
+// to them, so the output explaining why it had to be restarted isn't lost.
 func (c *Curator) openServiceLogs(name string) (stdout, stderr *os.File, err error) {
-	stdoutFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-out.log", name)), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	stdoutFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-out.log", name)), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
 		return nil, nil, fmt.Errorf("could not create the stdout log file: %w", err)
 	}
-	stderrFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-err.log", name)), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	stderrFile, err := os.OpenFile(filepath.Join(c.tempRoot, fmt.Sprintf("%s-err.log", name)), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 	if err != nil {
 		stdoutFile.Close()
 		return nil, nil, fmt.Errorf("could not create the stderr log file: %w", err)
@@ -178,9 +207,11 @@ func (c *Curator) registerWithGuard(b *Binary) {
 // their way out still reaches localdev. Each process group gets SIGTERM and, after grace (or as
 // soon as force is closed), SIGKILL. Stop returns once every process has exited.
 func (c *Curator) Stop(grace time.Duration, force <-chan struct{}) {
-	c.mu.RLock()
+	// From here on no restart replaces a service, so c.project can be read without the lock.
+	c.mu.Lock()
+	c.shuttingDown = true
 	services, collector := c.project, c.collector
-	c.mu.RUnlock()
+	c.mu.Unlock()
 
 	var wg sync.WaitGroup
 	for _, service := range services {

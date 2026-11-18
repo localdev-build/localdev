@@ -110,3 +110,23 @@ func TestNilGuardIsNoop(t *testing.T) {
 	g.Register(123)
 	g.Release()
 }
+
+func TestGuardLeavesUnregisteredGroupsAlone(t *testing.T) {
+	g, err := Start(2 * time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, keptExited := startGroup(t, "sleep 30")
+	released, releasedExited := startGroup(t, "sleep 30")
+	g.Register(kept)
+	g.Register(released)
+	g.Unregister(released)
+
+	simulateCrash(g)
+	if !exitsWithin(keptExited, 5*time.Second) {
+		t.Error("the registered group was not stopped")
+	}
+	if exitsWithin(releasedExited, 500*time.Millisecond) {
+		t.Error("the unregistered group was stopped")
+	}
+}

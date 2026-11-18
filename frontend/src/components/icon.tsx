@@ -24,7 +24,10 @@ export type IconName =
   | "terminal"
   | "refresh"
   | "edit"
-  | "alert";
+  | "alert"
+  | "eye"
+  | "eyeOff"
+  | "save";
 
 const iconPaths: Record<IconName, ReactNode> = {
   home: (
@@ -111,6 +114,24 @@ const iconPaths: Record<IconName, ReactNode> = {
     <>
       <path d="M12 3 2 20h20z" />
       <path d="M12 10v4M12 17h.01" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3 3.8M6.5 6.6A17 17 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 5.4-1.6" />
+      <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18" />
+    </>
+  ),
+  save: (
+    <>
+      <path d="M5 3h11l5 5v13H3V3z" />
+      <path d="M7 3v6h8V3M7 21v-8h10v8" />
     </>
   ),
   edit: (

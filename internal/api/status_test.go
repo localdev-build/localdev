@@ -19,6 +19,9 @@ type fakeCurator struct {
 	services  map[string]project.BinaryStatus
 	collector project.BinaryStatus
 	outputs   map[string]project.ServiceOutput
+	pastRuns  map[string][]project.BinaryStatus
+	// environmentErr is what the environment and restart methods return.
+	environmentErr error
 }
 
 func (f fakeCurator) ProjectSpec() *config.ProjectSpec                 { return &config.ProjectSpec{} }
@@ -37,6 +40,19 @@ func (f fakeCurator) ServiceOutput(name string, stream project.OutputStream, max
 	}
 	return output, nil
 }
+
+func (f fakeCurator) PastServiceRuns() map[string][]project.BinaryStatus { return f.pastRuns }
+func (f fakeCurator) EnvironmentState() project.EnvironmentState         { return project.EnvironmentState{} }
+func (f fakeCurator) SetSharedEnvironment(map[string]string) error       { return f.environmentErr }
+func (f fakeCurator) SetServiceEnvironment(string, map[string]string) error {
+	return f.environmentErr
+}
+func (f fakeCurator) SaveEnvironment() error           { return f.environmentErr }
+func (f fakeCurator) DiscardEnvironmentChanges() error { return f.environmentErr }
+func (f fakeCurator) RestartService(string) (project.BinaryStatus, error) {
+	return project.BinaryStatus{}, f.environmentErr
+}
+func (f fakeCurator) RestartAllServices() error { return f.environmentErr }
 
 func TestGetProjectStatus(t *testing.T) {
 	started := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)

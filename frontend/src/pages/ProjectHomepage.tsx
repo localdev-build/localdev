@@ -1,9 +1,13 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, useSearchParams } from "react-router";
+import { toast } from "sonner";
 
+import type { APIError } from "@/api/api";
+import { EnvironmentChangesBar } from "@/components/environment-changes-bar";
 import { Icon } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
 import { ProcessStatusPill } from "@/components/process-status-pill";
+import { StatusPill } from "@/components/status-pill";
 import { EnvVariablesEditor } from "@/components/ui/env-variables-editor";
 import { useNow } from "@/hooks/use-project-data";
 import { formatDateTime, formatUptime, pluralize } from "@/lib/format";
@@ -50,7 +54,7 @@ export default function ProjectHomepage({ section }: { section: ProjectSection }
         compact
         eyebrow="Workspace settings"
         title="Project configuration"
-        description="Inspect the services, environment and collector defined in your Projectfile."
+        description="Inspect the services and collector, and edit the environment defined in your Projectfile."
       />
       <div className="settings-layout">
         <nav className="settings-nav" aria-label="Project sections">
@@ -61,7 +65,10 @@ export default function ProjectHomepage({ section }: { section: ProjectSection }
             </NavLink>
           ))}
         </nav>
-        <div className="settings-content">{content}</div>
+        <div className="settings-content">
+          {loaded && <EnvironmentChangesBar />}
+          {content}
+        </div>
       </div>
     </div>
   );
@@ -185,13 +192,55 @@ function ServiceList({
   );
 }
 
+// EditableEnvironment sends each edit to ldev. While a request is on its way the edit is shown
+// already, so the next edit builds on it.
+function EditableEnvironment({
+  variables,
+  save,
+  title,
+  hint,
+}: {
+  variables: Map<string, string>;
+  save: (variables: Map<string, string>) => Promise<APIError | null>;
+  title?: string;
+  hint: string;
+}) {
+  const [unconfirmed, setUnconfirmed] = useState<Map<string, string> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const requestsInFlight = useRef(0);
+
+  const change = async (next: Map<string, string>) => {
+    setUnconfirmed(next);
+    setError(null);
+    requestsInFlight.current += 1;
+    const failure = await save(next);
+    requestsInFlight.current -= 1;
+    if (failure) setError(failure.message);
+    if (requestsInFlight.current === 0) setUnconfirmed(null);
+  };
+
+  return (
+    <EnvVariablesEditor
+      variables={unconfirmed ?? variables}
+      onChange={(next) => void change(next)}
+      title={title}
+      hint={hint}
+      error={error}
+    />
+  );
+}
+
 function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen: boolean }) {
   const state = useServiceState(service.name);
-  // Environment edits are kept locally; the backend does not expose an update API yet.
-  const [envVariables, setEnvVariables] = useState<Map<string, string>>(service.environment);
-  useEffect(() => {
-    setEnvVariables(service.environment);
-  }, [service.environment]);
+  const restarting = useProjectStore((store) => store.restarting.has(service.name));
+  const restartServices = useProjectStore((store) => store.restartServices);
+  const setServiceEnvironment = useProjectStore((store) => store.setServiceEnvironment);
+
+  const restart = async () => {
+    const failure = await restartServices([service.name]);
+    if (failure) toast.error(`Could not restart ${service.name}`, { description: failure.message });
+  };
+  const restartLabel = state.status === "running" ? "Restart" : "Start";
 
   return (
     <details open={defaultOpen}>
@@ -203,10 +252,24 @@ function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen
           <b>{service.name}</b>
           <small>{service.commandLine || "No command configured"}</small>
         </span>
-        <ProcessStatusPill state={state} />
+        <span className="service-pills">
+          {service.environmentUnsaved && <StatusPill>Unsaved</StatusPill>}
+          {service.restartPending && <StatusPill tone="warning">Restart required</StatusPill>}
+          <ProcessStatusPill state={state} />
+        </span>
         <Icon name="chevron" />
       </summary>
       <div className="service-config">
+        <div className="service-config-actions">
+          <button
+            type="button"
+            className={`button ${service.restartPending ? "primary" : "secondary"}`}
+            disabled={restarting}
+            onClick={() => void restart()}
+          >
+            <Icon name="refresh" size={15} /> {restarting ? "Restarting…" : restartLabel}
+          </button>
+        </div>
         <div className="form-grid">
           <Field label="Command" full mono>
             {service.commandLine || "—"}
@@ -218,7 +281,11 @@ function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen
           )}
           <ProcessFields state={state} />
         </div>
-        <EnvVariablesEditor variables={envVariables} onChange={setEnvVariables} />
+        <EditableEnvironment
+          variables={service.environment}
+          save={(variables) => setServiceEnvironment(service.name, variables)}
+          hint="Added to the shared variables and localdev's OTEL_* defaults. Changes apply when the service restarts."
+        />
       </div>
     </details>
   );
@@ -254,11 +321,7 @@ function ProcessFields({ state }: { state: ProcessState }) {
 
 function EnvironmentSection() {
   const environment = useProjectStore((state) => state.project.environment);
-  // Environment edits are kept locally; the backend does not expose an update API yet.
-  const [projectEnv, setProjectEnv] = useState<Map<string, string>>(environment);
-  useEffect(() => {
-    setProjectEnv(environment);
-  }, [environment]);
+  const setSharedEnvironment = useProjectStore((state) => state.setSharedEnvironment);
 
   return (
     <section className="panel settings-section">
@@ -268,7 +331,12 @@ function EnvironmentSection() {
           <p>Variables applied to every service at the project scope.</p>
         </div>
       </div>
-      <EnvVariablesEditor variables={projectEnv} onChange={setProjectEnv} title="Project variables" />
+      <EditableEnvironment
+        variables={environment}
+        save={setSharedEnvironment}
+        title="Project variables"
+        hint="A service's own variable with the same name wins. Changes apply when a service restarts."
+      />
     </section>
   );
 }

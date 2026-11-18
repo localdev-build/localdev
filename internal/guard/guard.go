@@ -35,6 +35,12 @@ func (g *Guard) Register(pgid int) {
 	g.send(fmt.Sprintf("+%d", pgid))
 }
 
+// Unregister tells the guard that the process group led by pgid has exited. Its ID may be reused
+// by an unrelated process group later, which the guard must then leave alone.
+func (g *Guard) Unregister(pgid int) {
+	g.send(fmt.Sprintf("-%d", pgid))
+}
+
 // Release tells the guard that ldev has stopped everything itself, and lets the guard exit.
 // Call it only after a successful shutdown: if ldev dies before Release, the guard cleans up.
 func (g *Guard) Release() {

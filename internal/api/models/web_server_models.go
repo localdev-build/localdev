@@ -18,14 +18,29 @@ type BinaryResponse struct {
 }
 
 type ProjectResponse struct {
-	StartedAt         time.Time             `json:"startAt"`
-	SharedEnvironment map[string]string     `json:"environment"`
-	Binaries          map[string]BinarySpec `json:"binaries"`
+	StartedAt time.Time `json:"startAt"`
+	// Projectfile is the path "Save to Projectfile" writes to.
+	Projectfile string `json:"projectfile"`
+	// SharedEnvironment is the top-level env being edited; EnvironmentUnsaved is set if it differs
+	// from the Projectfile.
+	SharedEnvironment  map[string]string `json:"environment"`
+	EnvironmentUnsaved bool              `json:"environmentUnsaved"`
+	// UnsavedChanges is set if the shared env or the env of any service isn't saved.
+	UnsavedChanges bool                  `json:"unsavedChanges"`
+	Binaries       map[string]BinarySpec `json:"binaries"`
 }
 
 type BinarySpec struct {
-	CommandLine string            `json:"command"`
+	CommandLine string `json:"command"`
+	// Environment is the service's own env being edited, without the shared variables and the
+	// defaults localdev adds.
 	Environment map[string]string `json:"environment,omitempty"`
+	// RunningEnvironment is everything the current process was started with.
+	RunningEnvironment map[string]string `json:"runningEnvironment,omitempty"`
+	// EnvironmentUnsaved is set if Environment differs from the Projectfile.
+	EnvironmentUnsaved bool `json:"environmentUnsaved"`
+	// RestartPending is set if the service would start with a different environment now.
+	RestartPending bool `json:"restartPending"`
 }
 
 // ProcessStatus is the state of a service or of the collector.

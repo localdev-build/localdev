@@ -2,12 +2,19 @@ export class Binary {
   name!: string;
   commandLine!: string;
   binaryPath?: string;
+  // The service's own variables being edited, without the shared ones and localdev's defaults.
   environment!: Map<string, string>;
+  // The edited variables differ from the Projectfile.
+  environmentUnsaved!: boolean;
+  // The service would start with a different environment than its process has now.
+  restartPending!: boolean;
 
   constructor(data: Partial<Binary>) {
     this.name = "";
     this.commandLine = "";
     this.environment = new Map<string, string>();
+    this.environmentUnsaved = false;
+    this.restartPending = false;
     Object.assign(this, data);
   }
 }
@@ -67,13 +74,23 @@ export class CollectorConfig {
 
 export class Project {
   startedAt?: Date;
+  // Path of the file "Save to Projectfile" writes to.
+  projectfile!: string;
   binaries!: Map<string, Binary>;
+  // The shared variables being edited.
   environment!: Map<string, string>;
+  // The shared variables differ from the Projectfile.
+  environmentUnsaved!: boolean;
+  // The shared variables or those of any service differ from the Projectfile.
+  unsavedChanges!: boolean;
   collectorConfig?: CollectorConfig;
 
   constructor(data: Partial<Project>) {
+    this.projectfile = "";
     this.binaries = new Map<string, Binary>();
     this.environment = new Map<string, string>();
+    this.environmentUnsaved = false;
+    this.unsavedChanges = false;
     Object.assign(this, data);
   }
 }

@@ -46,8 +46,49 @@ export async function GetCollector(): Promise<CollectorConfig | APIError> {
 
 export async function GetProject(): Promise<Project | APIError> {
   const raw = await call("/api/project/info");
-  if (raw instanceof APIError) return raw;
+  return raw instanceof APIError ? raw : toProject(raw);
+}
 
+// SetSharedEnvironment replaces the shared variables held by ldev. Services get them when they
+// restart; SaveProject writes them to the Projectfile.
+export function SetSharedEnvironment(environment: Map<string, string>): Promise<Project | APIError> {
+  return changeProject("PUT", "/api/project/env", { environment: Object.fromEntries(environment) });
+}
+
+// SetServiceEnvironment replaces a service's own variables; see SetSharedEnvironment.
+export function SetServiceEnvironment(name: string, environment: Map<string, string>): Promise<Project | APIError> {
+  return changeProject("PUT", `/api/project/services/${encodeURIComponent(name)}/env`, {
+    environment: Object.fromEntries(environment),
+  });
+}
+
+// SaveProject writes the edited variables to the Projectfile. It returns an APIError with status
+// 409, and writes nothing, if the file was changed by something else since ldev read it.
+export function SaveProject(): Promise<Project | APIError> {
+  return changeProject("POST", "/api/project/save");
+}
+
+// DiscardEnvironmentChanges drops the edits and reads the variables from the Projectfile again.
+export function DiscardEnvironmentChanges(): Promise<Project | APIError> {
+  return changeProject("POST", "/api/project/env/discard");
+}
+
+// RestartService stops a service, if it is running, and starts it with the edited variables.
+export function RestartService(name: string): Promise<Project | APIError> {
+  return changeProject("POST", `/api/project/services/${encodeURIComponent(name)}/restart`);
+}
+
+async function changeProject(method: string, path: string, body?: unknown): Promise<Project | APIError> {
+  const init: RequestInit = { method };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  const raw = await call(path, init);
+  return raw instanceof APIError ? raw : toProject(raw);
+}
+
+function toProject(raw: RawObject): Project {
   const binaries = new Map<string, Binary>();
   if (isObject(raw.binaries)) {
     for (const [name, value] of Object.entries(raw.binaries)) {
@@ -58,6 +99,8 @@ export async function GetProject(): Promise<Project | APIError> {
           name,
           commandLine: asString(spec.command ?? spec.commandLine),
           environment: toStringMap(spec.environment),
+          environmentUnsaved: spec.environmentUnsaved === true,
+          restartPending: spec.restartPending === true,
         }),
       );
     }
@@ -65,8 +108,11 @@ export async function GetProject(): Promise<Project | APIError> {
 
   return new Project({
     startedAt: toDate(raw.startAt ?? raw.startedAt),
+    projectfile: asString(raw.projectfile),
     binaries,
     environment: toStringMap(raw.environment),
+    environmentUnsaved: raw.environmentUnsaved === true,
+    unsavedChanges: raw.unsavedChanges === true,
   });
 }
 

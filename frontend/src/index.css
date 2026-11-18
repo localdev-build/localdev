@@ -2905,3 +2905,133 @@ summary b {
     margin-top: 16px;
   }
 }
+
+/* Environment edits: what hasn't reached the Projectfile or the running processes yet */
+.env-changes {
+  position: sticky;
+  /* Below the page's sticky top bar. */
+  top: 76px;
+  z-index: 5;
+  margin-bottom: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+}
+.env-changes-row,
+.env-changes-error {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-muted);
+}
+.env-changes-row + .env-changes-row,
+.env-changes-error {
+  border-top: 1px solid var(--line);
+}
+.env-changes-row:first-child,
+.env-changes-error:first-child {
+  border-top: 0;
+}
+.env-changes-row > svg,
+.env-changes-error > svg {
+  flex: none;
+}
+.env-changes-error > svg {
+  color: var(--red);
+}
+.env-changes p {
+  min-width: 0;
+  margin: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12px;
+}
+.env-changes p b {
+  color: var(--text);
+  font-weight: 620;
+}
+.env-changes .button {
+  flex: none;
+}
+.env-hint {
+  margin: -4px 18px 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.env-masked {
+  color: var(--text-muted);
+  letter-spacing: 1px;
+}
+.service-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.service-config-actions {
+  padding: 12px 18px 0;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.confirm-dialog {
+  width: min(480px, calc(100vw - 32px));
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+}
+.confirm-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+.confirm-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+}
+.confirm-dialog-body {
+  display: grid;
+  gap: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.confirm-dialog-body p {
+  margin: 0;
+}
+.confirm-dialog-body code {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.confirm-dialog-actions {
+  margin-top: 18px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 720px) {
+  /* Too tall to stay on a small screen. */
+  .env-changes {
+    position: static;
+  }
+  .env-changes-row {
+    flex-wrap: wrap;
+  }
+  .env-changes p {
+    flex-basis: calc(100% - 26px);
+  }
+}

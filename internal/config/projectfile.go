@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -16,7 +17,9 @@ import (
 // every service has its own Projectfile, or the services are outlined in one Projectfile.
 // It is not valid document which can contain both.
 type ProjectSpec struct {
-	root string // the path to the Projectfile
+	root     string // the directory of the Projectfile
+	path     string // the path to the Projectfile
+	revision ProjectfileRevision
 
 	// Services
 	Services    any               `yaml:"services"`
@@ -36,6 +39,25 @@ func ProjectSpecFromServices(root string, projectEnv map[string]string, services
 // Root returns the root directory of the Projectfile
 func (s *ProjectSpec) Root() string {
 	return s.root
+}
+
+// Path returns the path to the Projectfile.
+func (s *ProjectSpec) Path() string {
+	return s.path
+}
+
+// Revision identifies the contents of the Projectfile this specification was read from.
+func (s *ProjectSpec) Revision() ProjectfileRevision {
+	return s.revision
+}
+
+// ProjectEnvironment returns a copy of the environment variables the Projectfile defines.
+func (s *ProjectSpec) ProjectEnvironment() ProjectEnvironment {
+	result := ProjectEnvironment{Shared: cloneEnvironment(s.Environment), Services: map[string]map[string]string{}}
+	for name, spec := range s.mapOfServices {
+		result.Services[name] = cloneEnvironment(spec.Environment)
+	}
+	return result
 }
 
 // ServiceSpecs returns a parsed and processed map of services which are outlined in the Projectfile.
@@ -71,6 +93,8 @@ func ReadProjectfile(filepath string) (*ProjectSpec, error) {
 		return nil, err
 	}
 	project.root = path.Dir(filepath)
+	project.path = filepath
+	project.revision = sha256.Sum256(content)
 
 	log.Debug().Msgf("Projectfile parsed: %s", filepath)
 
@@ -138,6 +162,20 @@ func parseProjectfile(contents []byte) (*ProjectSpec, error) {
 
 	default:
 		return nil, fmt.Errorf("invalid type in the Projectfile: %T", project.Services)
+	}
+
+	// Read separately: decoding the services into strings drops values YAML sees as another type,
+	// like `PORT: 10001` or `DEBUG: true`.
+	environment, err := readEnvironment(contents)
+	if err != nil {
+		return nil, err
+	}
+	if err := environment.validate(); err != nil {
+		return nil, err
+	}
+	project.Environment = environment.Shared
+	for name, spec := range project.mapOfServices {
+		spec.Environment = environment.Services[name]
 	}
 
 	return project, nil

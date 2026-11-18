@@ -45,6 +45,15 @@ type manager interface {
 	ServiceStatuses() map[string]project.BinaryStatus
 	CollectorStatus() project.BinaryStatus
 	ServiceOutput(name string, stream project.OutputStream, maxLines int) (project.ServiceOutput, error)
+	PastServiceRuns() map[string][]project.BinaryStatus
+
+	EnvironmentState() project.EnvironmentState
+	SetSharedEnvironment(env map[string]string) error
+	SetServiceEnvironment(name string, env map[string]string) error
+	SaveEnvironment() error
+	DiscardEnvironmentChanges() error
+	RestartService(name string) (project.BinaryStatus, error)
+	RestartAllServices() error
 }
 
 // WebServer serves the static files and also the underlying API.
@@ -100,6 +109,12 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	apiMux.HandleFunc("/project/collector", result.GetCollectorInfo).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/info", result.GetProjectInfo).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/status", result.GetProjectStatus).Methods(http.MethodGet)
+	apiMux.HandleFunc("/project/env", result.PutProjectEnvironment).Methods(http.MethodPut)
+	apiMux.HandleFunc("/project/env/discard", result.DiscardEnvironmentChanges).Methods(http.MethodPost)
+	apiMux.HandleFunc("/project/save", result.SaveProject).Methods(http.MethodPost)
+	apiMux.HandleFunc("/project/restart", result.RestartAllServices).Methods(http.MethodPost)
+	apiMux.HandleFunc("/project/services/{name}/env", result.PutServiceEnvironment).Methods(http.MethodPut)
+	apiMux.HandleFunc("/project/services/{name}/restart", result.RestartService).Methods(http.MethodPost)
 	apiMux.HandleFunc("/project/services/{name}/output", result.GetServiceOutput).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/logs", result.ListLogs).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/metrics", result.ListMetrics).Methods(http.MethodGet)
@@ -116,7 +131,7 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	result.root = rootMux
 	// No CORS headers on purpose: the UI is served from this same origin, and the API exposes
 	// service environments (often secrets) that other websites must not be able to read.
-	result.handler = allowedHosts(serverAddress, rootMux)
+	result.handler = allowedHosts(serverAddress, protectWrites(rootMux))
 	result.server.Handler = result.handler
 	return result
 }
@@ -150,21 +165,32 @@ func (s *WebServer) GetCollectorInfo(writer http.ResponseWriter, req *http.Reque
 
 // GetProjectInfo returns the specification of the project.
 func (s *WebServer) GetProjectInfo(writer http.ResponseWriter, _ *http.Request) {
-	project := s.curator.ProjectSpec()
+	apimodels.WriteResponse(writer, http.StatusOK, s.projectResponse())
+}
+
+func (s *WebServer) projectResponse() apimodels.ProjectResponse {
+	environment := s.curator.EnvironmentState()
 
 	binaries := map[string]apimodels.BinarySpec{}
-	for name, spec := range project.ServiceSpecs() {
+	for name, spec := range s.curator.ProjectSpec().ServiceSpecs() {
+		service := environment.Services[name]
 		binaries[name] = apimodels.BinarySpec{
-			CommandLine: spec.Command,
-			Environment: spec.Environment,
+			CommandLine:        spec.Command,
+			Environment:        service.Edited,
+			RunningEnvironment: service.Running,
+			EnvironmentUnsaved: service.Unsaved,
+			RestartPending:     service.RestartPending,
 		}
 	}
 
-	apimodels.WriteResponse(writer, http.StatusOK, apimodels.ProjectResponse{
-		StartedAt:         s.curator.StartedAt(),
-		SharedEnvironment: project.Environment,
-		Binaries:          binaries,
-	})
+	return apimodels.ProjectResponse{
+		StartedAt:          s.curator.StartedAt(),
+		Projectfile:        environment.ProjectfilePath,
+		SharedEnvironment:  environment.Shared,
+		EnvironmentUnsaved: environment.SharedUnsaved,
+		UnsavedChanges:     environment.UnsavedChanges(),
+		Binaries:           binaries,
+	}
 }
 
 // GetProjectStatus returns the live status of every service and of the collector. The UI polls it,
@@ -519,23 +545,30 @@ func (s *WebServer) GetTrace(writer http.ResponseWriter, req *http.Request) {
 	apimodels.WriteResponse(writer, http.StatusOK, response)
 }
 
-// processExits lists the services that stopped on their own while ldev runs: a crash (non-zero
-// exit, a signal) or a clean exit. Services ldev stopped itself don't count: by then the API is
-// shutting down too.
+// processExits lists the service processes that have ended while ldev runs: a crash (non-zero
+// exit, a signal), a clean exit or a restart, including the earlier runs of restarted services.
 func (s *WebServer) processExits() []search.ProcessExit {
 	if s.curator == nil {
 		return nil
 	}
 	var exits []search.ProcessExit
-	for service, status := range s.curator.ServiceStatuses() {
+	add := func(service string, status project.BinaryStatus) {
 		if status.StoppedAt.IsZero() || (status.State != project.CrashedState && status.State != project.StoppedState) {
-			continue
+			return
 		}
 		exit := search.ProcessExit{Service: service, At: status.StoppedAt, Crashed: status.State == project.CrashedState, Reason: "exited"}
 		if status.Err != nil {
 			exit.Reason = status.Err.Error()
 		}
 		exits = append(exits, exit)
+	}
+	for service, runs := range s.curator.PastServiceRuns() {
+		for _, status := range runs {
+			add(service, status)
+		}
+	}
+	for service, status := range s.curator.ServiceStatuses() {
+		add(service, status)
 	}
 	return exits
 }

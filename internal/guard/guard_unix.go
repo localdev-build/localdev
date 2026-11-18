@@ -6,9 +6,11 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,20 +61,27 @@ func Run(graceValue string) int {
 		return 1
 	}
 
-	var groups []int
+	groups := map[int]struct{}{}
 	scanner := bufio.NewScanner(os.NewFile(pipeFD, "ldev-guard"))
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == exitMessage {
 			return 0
 		}
-		if pgid, err := strconv.Atoi(strings.TrimPrefix(line, "+")); err == nil && pgid > 1 {
-			groups = append(groups, pgid)
+		pgid, err := strconv.Atoi(line[min(1, len(line)):])
+		if err != nil || pgid <= 1 {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "+"):
+			groups[pgid] = struct{}{}
+		case strings.HasPrefix(line, "-"):
+			delete(groups, pgid)
 		}
 	}
 
 	// The pipe closed without "exit": ldev died with its services still running.
-	alive := aliveGroups(groups)
+	alive := aliveGroups(slices.Collect(maps.Keys(groups)))
 	if len(alive) == 0 {
 		return 0
 	}
