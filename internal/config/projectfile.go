@@ -29,6 +29,7 @@ type ProjectSpec struct {
 
 	listOfServices []string
 	mapOfServices  map[string]*ServiceSpec
+	storeSizes     StoreSizeOverrides
 }
 
 // ProjectSpecFromServices creates a new instance of a ProjectSpec
@@ -44,6 +45,11 @@ func (s *ProjectSpec) Root() string {
 // Path returns the path to the Projectfile.
 func (s *ProjectSpec) Path() string {
 	return s.path
+}
+
+// StoreSizes returns the store sizes the Projectfile sets; the others are nil.
+func (s *ProjectSpec) StoreSizes() StoreSizeOverrides {
+	return s.storeSizes
 }
 
 // Revision identifies the contents of the Projectfile this specification was read from.
@@ -176,6 +182,10 @@ func parseProjectfile(contents []byte) (*ProjectSpec, error) {
 	project.Environment = environment.Shared
 	for name, spec := range project.mapOfServices {
 		spec.Environment = environment.Services[name]
+	}
+
+	if project.storeSizes, err = readStoreSizes(contents); err != nil {
+		return nil, err
 	}
 
 	return project, nil

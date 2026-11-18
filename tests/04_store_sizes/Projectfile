@@ -1,0 +1,27 @@
+# Keeps very little telemetry in memory, so the oldest records are overwritten within a minute or
+# two and the limits are easy to see in the UI. The services are those of 02_otlpgrpc_shared_env.
+#
+# Run it from this directory: ldev Projectfile
+#
+# A size can be set in three places. The first one found wins:
+#
+#   1. On the command line:   ldev -store-logs 100 -store-metric-points 200 -store-trace-spans 300 Projectfile
+#   2. In the environment:    LDEV_STORE_LOGS=100 LDEV_STORE_METRIC_POINTS=200 LDEV_STORE_TRACE_SPANS=300 ldev Projectfile
+#   3. In this file:          the store section below
+#
+# A size set nowhere keeps its default: 30,000 logs, 1,000,000 metric points, 50,000 trace spans.
+store:
+    logs: 20
+    metric_points: 50
+    trace_spans: 40
+services:
+    one:
+        command: go run ../02_otlpgrpc_shared_env/one
+        env:
+            API_PORT: "10001"
+            # one calls two every few seconds, so traces span both services.
+            TWO_URL: "http://localhost:10002"
+    two:
+        command: go run ../02_otlpgrpc_shared_env/two
+        env:
+            API_PORT: "10002"

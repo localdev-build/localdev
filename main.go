@@ -75,6 +75,19 @@ func run() int {
 		return 1
 	}
 
+	environmentStoreSizes, err := config.StoreSizesFromEnvironment(os.LookupEnv)
+	if err != nil {
+		log.Error().Err(err).Msg("invalid store size in the environment")
+		return 1
+	}
+	storeSizes := config.ResolveStoreSizes(projectfile.StoreSizes(), environmentStoreSizes, config.Opts.StoreSizes)
+	log.Debug().Msgf("store sizes: %d logs, %d metric points, %d trace spans", storeSizes.Logs, storeSizes.MetricPoints, storeSizes.TraceSpans)
+	store, err := store.New(store.LogCount(storeSizes.Logs), store.MetricPointCount(storeSizes.MetricPoints), store.TraceSpanCount(storeSizes.TraceSpans))
+	if err != nil {
+		log.Error().Err(err).Msg("could not allocate the store")
+		return 1
+	}
+
 	// Bind both ports before starting anything, so a conflict is a clean start-up error.
 	telemetryListener, err := internal.Listen(config.Opts.CollectorAddress, "telemetry server (-collector-address)")
 	if err != nil {
@@ -88,13 +101,6 @@ func run() int {
 		return 1
 	}
 
-	// can not err out as the numbers are currently hardwired,
-	// Metrics: 1M points (48 MB) last a 10-hour workday for ~275 series exported every 10 s, or
-	// ~1,650 series at the OTel SDKs' default 60 s; after that the oldest points are overwritten.
-	// Traces: 50k spans, e.g. 5,000 requests of 10 spans each. A span with otelhttp's usual 13
-	// attributes takes ~1.25 KB (measured), so ~60 MB; after that the traces with the oldest spans
-	// are dropped whole.
-	store, _ := store.New(store.LogCount(30_000), store.MetricPointCount(1_000_000), store.TraceSpanCount(50_000))
 	searchEngine := search.NewEngine(store)
 
 	// The guard stops the services if ldev is killed (SIGKILL) or crashes before stopping them.

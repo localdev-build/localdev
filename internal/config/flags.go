@@ -16,6 +16,8 @@ var Opts struct {
 	ServerAddress    string
 	SocketAddress    string
 	CollectorAddress string
+	// StoreSizes holds the store sizes given on the command line.
+	StoreSizes StoreSizeOverrides
 }
 
 // ParseFlagsOrDie parses the command line flags and dies if it can not be processed.
@@ -31,6 +33,7 @@ func ParseFlagsOrDie() {
 	flag.StringVar(&Opts.ServerAddress, "server", "localhost:2345", "The address (including port) of the webserver")
 	flag.StringVar(&Opts.SocketAddress, "socket", "localhost:2346", "The address (including port) of the websocket")
 	flag.StringVar(&Opts.CollectorAddress, "collector-address", "localhost:50000", "The address (including port) of the websocket")
+	registerStoreSizeFlags(flag.CommandLine, &Opts.StoreSizes)
 
 	flag.Parse()
 
