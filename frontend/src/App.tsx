@@ -1,8 +1,9 @@
 import "./App.css";
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router";
 import { Toaster, toast } from "sonner";
 
+import { APIError, GetVersion } from "@/api/api";
 import { ThemeProvider } from "@/components/theme-provider";
 import { useCrashNotifications } from "@/hooks/use-crash-notifications";
 import { useTheme } from "@/hooks/use-theme";
@@ -35,10 +36,28 @@ function useResolvedTheme(): "dark" | "light" {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
+// useLdevVersion returns ldev's version once the backend has answered, and null until then.
+function useLdevVersion(): string | null {
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    GetVersion()
+      .then((result) => {
+        if (!cancelled && !(result instanceof APIError) && result) setVersion(result);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return version;
+}
+
 function AppShell() {
   const { setTheme } = useTheme();
   const resolvedTheme = useResolvedTheme();
   const location = useLocation();
+  const version = useLdevVersion();
   const loading = useProjectStore((state) => state.loading);
   const loaded = useProjectStore((state) => state.loaded);
   const error = useProjectStore((state) => state.error);
@@ -122,6 +141,7 @@ function AppShell() {
             <div>
               <b>Local workspace</b>
               <small>{connection.detail}</small>
+              {version && <small className="version">ldev v{version}</small>}
             </div>
           </div>
           <span className="avatar" aria-hidden="true">
@@ -161,7 +181,9 @@ function AppShell() {
             </button>
           </div>
         </header>
-        <Outlet />
+        <Suspense fallback={<div className="page page-loading">Loading…</div>}>
+          <Outlet />
+        </Suspense>
       </main>
       <Toaster theme={resolvedTheme} richColors closeButton position="bottom-right" />
     </div>
@@ -170,7 +192,7 @@ function AppShell() {
 
 function App() {
   return (
-    <ThemeProvider defaultTheme="dark" storageKey="vite-ui-theme">
+    <ThemeProvider defaultTheme="dark" storageKey="localdev-theme">
       <AppShell />
     </ThemeProvider>
   );

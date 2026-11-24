@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NavLink, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -7,10 +7,12 @@ import { EnvironmentChangesBar } from "@/components/environment-changes-bar";
 import { Icon } from "@/components/icon";
 import { PageHeading } from "@/components/page-heading";
 import { ProcessStatusPill } from "@/components/process-status-pill";
+import { ServiceOutputPanel } from "@/components/service-output";
 import { StatusPill } from "@/components/status-pill";
 import { EnvVariablesEditor } from "@/components/ui/env-variables-editor";
 import { useNow } from "@/hooks/use-project-data";
 import { formatDateTime, formatUptime, pluralize } from "@/lib/format";
+import { isDown } from "@/lib/process-status";
 import type { Binary, CollectorConfig, ProcessState } from "@/models/models";
 import { useProjectStore, useServiceState } from "@/stores/projectStore";
 
@@ -183,6 +185,7 @@ function ServiceList({
           key={service.name}
           service={service}
           defaultOpen={openService ? service.name === openService : openFirst && index === 0}
+          scrollIntoView={service.name === openService}
         />
       ))}
       {services.length === 0 && (
@@ -230,7 +233,16 @@ function EditableEnvironment({
   );
 }
 
-function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen: boolean }) {
+function ServiceDetails({
+  service,
+  defaultOpen,
+  scrollIntoView = false,
+}: {
+  service: Binary;
+  defaultOpen: boolean;
+  // Set for the service named in the URL, which the reader came to see.
+  scrollIntoView?: boolean;
+}) {
   const state = useServiceState(service.name);
   const restarting = useProjectStore((store) => store.restarting.has(service.name));
   const restartServices = useProjectStore((store) => store.restartServices);
@@ -241,9 +253,15 @@ function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen
     if (failure) toast.error(`Could not restart ${service.name}`, { description: failure.message });
   };
   const restartLabel = state.status === "running" ? "Restart" : "Start";
+  // The output is only fetched, and polled, while the service is open.
+  const [open, setOpen] = useState(defaultOpen);
+  const details = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (scrollIntoView) details.current?.scrollIntoView({ block: "start" });
+  }, [scrollIntoView]);
 
   return (
-    <details open={defaultOpen}>
+    <details ref={details} open={defaultOpen} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
         <span className="service-icon">
           <Icon name="terminal" />
@@ -281,6 +299,9 @@ function ServiceDetails({ service, defaultOpen }: { service: Binary; defaultOpen
           )}
           <ProcessFields state={state} />
         </div>
+        {open && (
+          <ServiceOutputPanel service={service.name} initialStream={isDown(state.status) ? "stderr" : "stdout"} />
+        )}
         <EditableEnvironment
           variables={service.environment}
           save={(variables) => setServiceEnvironment(service.name, variables)}

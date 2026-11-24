@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { Icon } from "@/components/icon";
@@ -13,6 +13,13 @@ import { ListLogs, ListLogsOpts, APIError } from "@/api/api";
 import { useServiceNames } from "@/hooks/use-project-data";
 import { formatClock, formatIso, formatShortDate } from "@/lib/format";
 import type { Log } from "@/models/models";
+
+// outputLink leads to the stdout and stderr of the one service filtered on, or to every service.
+function outputLink(serviceFilter: Set<string> | null): string {
+  if (serviceFilter?.size !== 1) return "/project/services";
+  const [service] = serviceFilter;
+  return `/project/services?service=${encodeURIComponent(service)}`;
+}
 
 // How far back the first fetch reaches when the page is opened.
 const INITIAL_LOOKBACK_MS = 15 * 60 * 1000;
@@ -279,6 +286,11 @@ export default function LogsPage() {
               {logs.length === 0
                 ? "No logs yet. Start your services to see logs appear here."
                 : "No logs match your current search or filters."}
+              <p className="empty-hint">
+                This page shows logs that services send over OpenTelemetry. What they print to stdout
+                and stderr is in{" "}
+                <Link to={outputLink(serviceFilter)}>Project › Services</Link>.
+              </p>
             </div>
           )}
         </div>

@@ -31,6 +31,12 @@ export class APIError {
   }
 }
 
+// GetVersion returns ldev's version, like "0.1.0".
+export async function GetVersion(): Promise<string | APIError> {
+  const raw = await call("/api/health");
+  return raw instanceof APIError ? raw : asString(raw.version);
+}
+
 export async function GetCollector(): Promise<CollectorConfig | APIError> {
   const raw = await call("/api/project/collector");
   if (raw instanceof APIError) return raw;
@@ -76,6 +82,37 @@ export function DiscardEnvironmentChanges(): Promise<Project | APIError> {
 // RestartService stops a service, if it is running, and starts it with the edited variables.
 export function RestartService(name: string): Promise<Project | APIError> {
   return changeProject("POST", `/api/project/services/${encodeURIComponent(name)}/restart`);
+}
+
+export type OutputStream = "stdout" | "stderr";
+
+// ServiceOutput is the end of what a service wrote to stdout or stderr.
+export interface ServiceOutput {
+  stream: OutputStream;
+  // Path of the file holding the whole output; empty if the service failed before it existed.
+  path: string;
+  // The last lines, oldest first. ldev cuts overly long lines.
+  lines: string[];
+  // Set when the file has more output before these lines.
+  truncated: boolean;
+}
+
+// GetServiceOutput returns the last `tail` lines (at most 5000) a service wrote to stream. The
+// output of earlier runs is kept, so it continues across restarts.
+export async function GetServiceOutput(
+  name: string,
+  stream: OutputStream,
+  tail: number,
+): Promise<ServiceOutput | APIError> {
+  const params = new URLSearchParams({ stream, tail: String(tail) });
+  const raw = await call(`/api/project/services/${encodeURIComponent(name)}/output?${params}`);
+  if (raw instanceof APIError) return raw;
+  return {
+    stream,
+    path: asString(raw.path),
+    lines: Array.isArray(raw.lines) ? raw.lines.map(String) : [],
+    truncated: raw.truncated === true,
+  };
 }
 
 async function changeProject(method: string, path: string, body?: unknown): Promise<Project | APIError> {

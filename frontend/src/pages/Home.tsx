@@ -252,14 +252,24 @@ export default function HomePage() {
                     {service.commandLine || "—"}
                   </code>
                   <span>{service.environment.size}</span>
-                  <button
-                    className="row-action"
-                    onClick={() => navigate(`/logs?service=${encodeURIComponent(service.name)}`)}
-                    aria-label={`View ${service.name} logs`}
-                    title="View logs"
-                  >
-                    <Icon name="chevron" />
-                  </button>
+                  <span className="svc-row-actions">
+                    <button
+                      className="row-action"
+                      onClick={() => navigate(`/project/services?service=${encodeURIComponent(service.name)}`)}
+                      aria-label={`View ${service.name} stdout and stderr`}
+                      title="View stdout and stderr"
+                    >
+                      <Icon name="terminal" size={15} />
+                    </button>
+                    <button
+                      className="row-action"
+                      onClick={() => navigate(`/logs?service=${encodeURIComponent(service.name)}`)}
+                      aria-label={`View ${service.name} logs`}
+                      title="View logs"
+                    >
+                      <Icon name="chevron" />
+                    </button>
+                  </span>
                 </div>
               );
             })}
