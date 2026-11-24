@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/localdev-build/localdev/internal/config"
 	"github.com/rs/zerolog/log"
 )
 
@@ -67,7 +66,6 @@ type Binary struct {
 	done chan struct{} // closed once the process has exited and been reaped
 
 	stdoutLogFile, stderrLogFile io.WriteCloser
-	spec                         *config.ServiceSpec
 
 	mu                 sync.Mutex
 	state              BinaryState
@@ -76,20 +74,20 @@ type Binary struct {
 	startAt, stoppedAt time.Time
 }
 
-// NewBinary returns a new Binary.
-func NewBinary(dir string, spec *config.ServiceSpec, stdoutLogFile io.WriteCloser, stderrLogFile io.WriteCloser) *Binary {
-	command := strings.Split(spec.Command, " ")
-
-	return &Binary{
-		binary:        command[0],
+// NewBinary returns a Binary that runs command, the program and its arguments, in dir. environment
+// is added to ldev's own environment. A nil log file discards that output.
+func NewBinary(dir string, command []string, environment map[string]string, stdoutLogFile, stderrLogFile io.WriteCloser) *Binary {
+	b := &Binary{
 		dir:           dir,
-		arguments:     command[1:],
-		environment:   spec.Environment,
+		environment:   environment,
 		stdoutLogFile: stdoutLogFile,
 		stderrLogFile: stderrLogFile,
-		spec:          spec,
 		done:          make(chan struct{}),
 	}
+	if len(command) > 0 {
+		b.binary, b.arguments = command[0], command[1:]
+	}
+	return b
 }
 
 // Start starts the process in its own process group. It does not block; use Stop to terminate it

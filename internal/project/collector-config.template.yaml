@@ -2,9 +2,9 @@ receivers:
   otlp:
     protocols:
       grpc:
-        endpoint: localhost:4998
+        endpoint: localhost:{{.GRPC_RECEIVER_PORT}}
       http:
-        endpoint: localhost:4999
+        endpoint: localhost:{{.HTTP_RECEIVER_PORT}}
 
 processors:
   batch:
@@ -13,7 +13,7 @@ exporters:
   debug:
     verbosity: basic 
   otlp_grpc:
-    endpoint: localhost:50000
+    endpoint: {{.OTLP_EXPORTER_ADDRESS}}
     tls:
       insecure: true
       insecure_skip_verify: true
@@ -27,14 +27,14 @@ service:
             exporter:
               otlp:
                 protocol: http/protobuf
-                endpoint: localhost:4999
+                endpoint: localhost:{{.HTTP_RECEIVER_PORT}}
     # logs:
     #   processors:
     #     - batch:
     #         exporter:
     #           otlp:
     #             protocol: http/protobuf
-    #             endpoint: localhost:4999
+    #             endpoint: localhost:{{.HTTP_RECEIVER_PORT}}
 
   pipelines:
     traces:

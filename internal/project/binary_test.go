@@ -11,12 +11,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/localdev-build/localdev/internal/config"
 )
 
-// startScript runs body as a shell script via a Binary, with stdout going to a file. Scripts are
-// used because NewBinary splits the command on spaces.
+// startScript runs body as a shell script via a Binary, with stdout going to a file.
 func startScript(t *testing.T, body string, env map[string]string) (*Binary, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -31,7 +28,7 @@ func startScript(t *testing.T, body string, env map[string]string) (*Binary, str
 	}
 	t.Cleanup(func() { stdout.Close() })
 
-	b := NewBinary(dir, &config.ServiceSpec{Command: "/bin/sh " + script, Environment: env}, stdout, nil)
+	b := NewBinary(dir, []string{"/bin/sh", script}, env, stdout, nil)
 	if err := b.Start(); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -173,7 +170,7 @@ func TestBinaryStatusWhileRunningAndAfterStop(t *testing.T) {
 }
 
 func TestBinaryFail(t *testing.T) {
-	b := NewBinary(t.TempDir(), &config.ServiceSpec{}, nil, nil)
+	b := NewBinary(t.TempDir(), nil, nil, nil, nil)
 	b.Fail(errors.New("no command configured"))
 
 	status := b.Status()
@@ -194,7 +191,7 @@ func errString(err error) string {
 }
 
 func TestBinaryStartFailure(t *testing.T) {
-	b := NewBinary(t.TempDir(), &config.ServiceSpec{Command: "/nonexistent/ldev-test-binary"}, nil, nil)
+	b := NewBinary(t.TempDir(), []string{"/nonexistent/ldev-test-binary"}, nil, nil, nil)
 	if err := b.Start(); err == nil {
 		t.Fatal("Start succeeded for a missing binary")
 	}

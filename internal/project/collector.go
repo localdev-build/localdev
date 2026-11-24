@@ -4,12 +4,11 @@ import (
 	"bytes"
 	_ "embed"
 	"fmt"
-	"html/template"
-	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+	"text/template"
 	"time"
 
 	"github.com/localdev-build/localdev/internal/config"
@@ -67,23 +66,17 @@ func (c *Collector) RunningSpec() CollectorSpec {
 	return spec
 }
 
-// TODO: think this solution through
+// collectorTemplateVariables fill collector-config.template.yaml.
 type collectorTemplateVariables struct {
 	GRPC_RECEIVER_PORT    string
 	HTTP_RECEIVER_PORT    string
-	OTEL_SERVER_ADDRESS   string
-	OTLP_EXPORTER_ADDRESS string
+	OTLP_EXPORTER_ADDRESS string // where ldev receives telemetry from the collector
 }
 
-// Start starts the Collector. Optionally, if logFile is provided, the output of from the collector will be
-// stored in the logFile.
+// Start starts the Collector. Its output goes to logFile; nil discards it.
 func (c *Collector) Start(logFile *os.File) error {
-	collectorSpec := &config.ServiceSpec{
-		Name:        "__collector__",
-		Command:     c.collectorPath + " " + strings.Join(c.collectorArgs, " "),
-		Environment: map[string]string{}, /// TODO: Collector env spec.
-	}
-	c.cmd = NewBinary(c.root, collectorSpec, nil, logFile)
+	command := append([]string{c.collectorPath}, c.collectorArgs...)
+	c.cmd = NewBinary(c.root, command, nil, nil, logFile)
 	c.logFile = logFile
 	return c.cmd.Start()
 }
@@ -108,19 +101,23 @@ func (c *Collector) ProcessID() int {
 	return pid
 }
 
-// New creates a new instance of Collector.
-func NewCollector(spec config.CollectorSpec, serverPort string) (*Collector, error) {
+// NewCollector prepares the collector: localdevcollector, or the one the Projectfile names, with
+// a generated config that receives OTLP on the receiver ports and exports it to telemetryAddress.
+func NewCollector(spec config.CollectorSpec, telemetryAddress string) (*Collector, error) {
 	var (
 		path          string
 		collectorArgs []string
 		err           error
 	)
 	if spec.Command != "" {
-		customCollector := strings.Split(spec.Command, " ")
-		collectorArgs = customCollector[1:]
-		path, err = exec.LookPath(customCollector[0])
+		command, err := config.SplitCommand(spec.Command)
 		if err != nil {
-			return nil, fmt.Errorf("could not find the collector from the Projectfile (%q): %w", customCollector[0], err)
+			return nil, fmt.Errorf("collector.command: %w", err)
+		}
+		collectorArgs = command[1:]
+		path, err = exec.LookPath(command[0])
+		if err != nil {
+			return nil, fmt.Errorf("could not find the collector from the Projectfile (%q): %w", command[0], err)
 		}
 	} else {
 		path, err = defaultCollectorPath()
@@ -130,34 +127,25 @@ func NewCollector(spec config.CollectorSpec, serverPort string) (*Collector, err
 	}
 	log.Debug().Msgf("found collector: %s", path)
 
+	variables := collectorTemplateVariables{
+		GRPC_RECEIVER_PORT:    spec.Receivers.Grpc,
+		HTTP_RECEIVER_PORT:    spec.Receivers.Http,
+		OTLP_EXPORTER_ADDRESS: dialAddress(telemetryAddress),
+	}
+	var collectorConfig bytes.Buffer
+	if err := collectorConfigTemplate.Execute(&collectorConfig, variables); err != nil {
+		return nil, fmt.Errorf("could not create the collector's config: %w", err)
+	}
+
 	temp, err := os.CreateTemp("", "localdevcollector-config")
 	if err != nil {
 		return nil, err
 	}
 	log.Debug().Msgf("created collector config file: %s", temp.Name())
+	if _, err := temp.Write(collectorConfig.Bytes()); err != nil {
+		return nil, fmt.Errorf("could not create the collector's config: %w", err)
+	}
 	collectorArgs = append(collectorArgs, "--config="+temp.Name())
-	variables := collectorTemplateVariables{
-		GRPC_RECEIVER_PORT:    spec.Receivers.Grpc,
-		HTTP_RECEIVER_PORT:    spec.Receivers.Http,
-		OTLP_EXPORTER_ADDRESS: serverPort,
-		OTEL_SERVER_ADDRESS:   "localhost:5001",
-	}
-
-	tmpl, err := template.New("projectfile").Parse(collectorConfigFileContent)
-	if err != nil {
-		return nil, err
-	}
-
-	templateBuffer := bytes.NewBuffer([]byte{})
-	err = tmpl.Execute(templateBuffer, variables)
-	if err != nil {
-		return nil, err
-	}
-
-	_, err = io.WriteString(temp, templateBuffer.String())
-	if err != nil {
-		return nil, fmt.Errorf("could not create collector's config: %w", err)
-	}
 
 	return &Collector{
 		collectorPath: path,
@@ -168,15 +156,29 @@ func NewCollector(spec config.CollectorSpec, serverPort string) (*Collector, err
 			BinaryPath: path,
 			Arguments:  collectorArgs,
 			Env: map[string]string{
-				"GRPC_RECEIVER_PORT":    spec.Receivers.Grpc,
-				"HTTP_RECEIVER_PORT":    spec.Receivers.Http,
-				"OTLP_EXPORTER_ADDRESS": serverPort,
-				"OTEL_SERVER_ADDRESS":   "localhost:5001",
+				"GRPC_RECEIVER_PORT":    variables.GRPC_RECEIVER_PORT,
+				"HTTP_RECEIVER_PORT":    variables.HTTP_RECEIVER_PORT,
+				"OTLP_EXPORTER_ADDRESS": variables.OTLP_EXPORTER_ADDRESS,
 			},
 			CollectorConfig: temp.Name(),
 			Status:          StoppedState,
 		},
 	}, nil
+}
+
+var collectorConfigTemplate = template.Must(template.New("collector-config").Option("missingkey=error").Parse(collectorConfigFileContent))
+
+// dialAddress turns the address ldev listens on into one the collector can connect to: a listener
+// on every interface (0.0.0.0:50000, :50000) is reached through localhost.
+func dialAddress(listenAddress string) string {
+	host, port, err := net.SplitHostPort(listenAddress)
+	if err != nil {
+		return listenAddress
+	}
+	if ip := net.ParseIP(host); host == "" || ip != nil && ip.IsUnspecified() {
+		host = "localhost"
+	}
+	return net.JoinHostPort(host, port)
 }
 
 // defaultCollectorPath finds localdevcollector next to the real ldev binary (following symlinks,

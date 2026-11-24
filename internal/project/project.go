@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -151,9 +150,16 @@ func (c *Curator) serviceRunSpec(name string) *config.ServiceSpec {
 func (c *Curator) startService(name string, spec *config.ServiceSpec) *Service {
 	service := &Service{name: name, runningSpec: spec}
 
-	var stdout, stderr io.WriteCloser
+	var (
+		command        []string
+		stdout, stderr io.WriteCloser
+	)
 	err := func() error {
-		if strings.TrimSpace(spec.Command) == "" {
+		var err error
+		if command, err = config.SplitCommand(spec.Command); err != nil {
+			return err // only for a Projectfile that wasn't checked when it was read
+		}
+		if len(command) == 0 {
 			return errors.New("no command configured")
 		}
 		stdoutFile, stderrFile, err := c.openServiceLogs(name)
@@ -164,7 +170,7 @@ func (c *Curator) startService(name string, spec *config.ServiceSpec) *Service {
 		service.stdoutPath, service.stderrPath = stdoutFile.Name(), stderrFile.Name()
 		return nil
 	}()
-	service.binary = NewBinary(c.projectSpec.Root(), spec, stdout, stderr)
+	service.binary = NewBinary(c.projectSpec.Root(), command, spec.Environment, stdout, stderr)
 	if err != nil {
 		service.binary.Fail(err)
 	} else {
@@ -232,6 +238,9 @@ func (c *Curator) prepareEnvironmentVariables(name string, projectEnv, binaryEnv
 	/// TODO: figure out the env variable merging (and detecting the correct defaults).
 	result := map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT": fmt.Sprintf("http://localhost:%s", c.projectSpec.Collector.Receivers.Grpc),
+		// The endpoint is the gRPC receiver. SDKs that default to HTTP (Node.js) would otherwise
+		// send HTTP to it, and every export would fail without an error the user sees.
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
 		"OTEL_EXPORTER_OTLP_INSECURE": "true",
 		"OTEL_RESOURCE_ATTRIBUTES":    fmt.Sprintf("service.name=%s", name), // should be the
 	}
@@ -239,6 +248,11 @@ func (c *Curator) prepareEnvironmentVariables(name string, projectEnv, binaryEnv
 	maps.Copy(result, projectEnv)
 	maps.Copy(result, binaryEnv)
 	return result
+}
+
+// OutputDirectory returns the directory holding the output files of the services and the collector.
+func (c *Curator) OutputDirectory() string {
+	return c.tempRoot
 }
 
 // LogLocation returns the location of a localdev's log.

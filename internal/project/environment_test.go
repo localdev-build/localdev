@@ -267,3 +267,40 @@ func TestRestartRevivesACrashedService(t *testing.T) {
 	assert.Equal(t, RunningState, restarted.State)
 	assert.Equal(t, CrashedState, curator.PastServiceRuns()["api"][0].State)
 }
+
+func TestServicesGetTheOTLPDefaults(t *testing.T) {
+	curator, _ := startedCurator(t)
+	running := curator.EnvironmentState().Services["api"].Running
+	assert.Equal(t, "http://localhost:4998", running["OTEL_EXPORTER_OTLP_ENDPOINT"])
+	assert.Equal(t, "grpc", running["OTEL_EXPORTER_OTLP_PROTOCOL"], "the endpoint is the gRPC receiver")
+	assert.Equal(t, "true", running["OTEL_EXPORTER_OTLP_INSECURE"])
+	assert.Equal(t, "service.name=api", running["OTEL_RESOURCE_ATTRIBUTES"])
+}
+
+func TestTheProjectfileCanOverrideTheOTLPDefaults(t *testing.T) {
+	spec := config.ProjectSpecFromServices(t.TempDir(), map[string]string{"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"}, nil)
+	spec.Collector.Receivers = config.CollectorReceivers{Grpc: "5998", Http: "5999"}
+	curator, err := NewCurator(spec, nil)
+	require.NoError(t, err)
+	env := curator.prepareEnvironmentVariables("api", spec.Environment, map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:5999"})
+	assert.Equal(t, "http/protobuf", env["OTEL_EXPORTER_OTLP_PROTOCOL"])
+	assert.Equal(t, "http://localhost:5999", env["OTEL_EXPORTER_OTLP_ENDPOINT"])
+}
+
+func TestServiceArgumentsKeepTheirQuotes(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "args.sh"), []byte("#!/bin/sh\nfor a in \"$@\"; do echo \"arg=[$a]\"; done\ntrap 'exit 0' TERM\nwhile :; do sleep 0.05; done\n"), 0o755))
+	path := filepath.Join(dir, "Projectfile")
+	require.NoError(t, os.WriteFile(path, []byte("services:\n    api:\n        command: ./args.sh \"hello world\" ''  plain\n"), 0o644))
+	spec, err := config.ReadProjectfile(path)
+	require.NoError(t, err)
+	curator, err := NewCurator(spec, nil)
+	require.NoError(t, err)
+	curator.startServices()
+	t.Cleanup(func() { curator.Stop(time.Second, nil) })
+
+	waitForOutput(t, curator, "arg=[plain]")
+	output, err := curator.ServiceOutput("api", Stdout, 100)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"arg=[hello world]", "arg=[]", "arg=[plain]"}, output.Lines)
+}
