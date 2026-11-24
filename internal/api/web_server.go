@@ -71,7 +71,7 @@ func (s *WebServer) Health(writer http.ResponseWriter, _ *http.Request) {
 	apimodels.WriteResponse(writer, http.StatusOK, apimodels.HealthResponse{})
 }
 
-// webServerShutdownTimeout bounds how long shutdown waits for open requests (e.g. websockets).
+// webServerShutdownTimeout bounds how long shutdown waits for open requests.
 const webServerShutdownTimeout = 2 * time.Second
 
 const (
@@ -121,9 +121,6 @@ func NewWebServer(ctx context.Context, serverAddress string, searchEngine Search
 	apiMux.HandleFunc("/project/metrics/series", result.GetMetricSeries).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/traces", result.ListTraces).Methods(http.MethodGet)
 	apiMux.HandleFunc("/project/traces/{traceId}", result.GetTrace).Methods(http.MethodGet)
-
-	streamMux := rootMux.PathPrefix("/stream").Subrouter()
-	streamMux.HandleFunc("/logs", result.StreamLogs).Methods(http.MethodGet)
 
 	staticHandler := staticFileHandler{staticFiles: staticFiles, prefix: staticFilePrefix, indexPath: staticIndexFile}
 	rootMux.PathPrefix("/").Handler(staticHandler)

@@ -27,7 +27,6 @@ export default defineConfig({
   server: {
     proxy: {
       '/api': { target: `http://${process.env.LDEV_SERVER ?? 'localhost:2345'}` },
-      '/stream': { target: `ws://${process.env.LDEV_SERVER ?? 'localhost:2345'}`, ws: true },
     },
   },
   build: {
