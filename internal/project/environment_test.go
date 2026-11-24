@@ -33,6 +33,16 @@ services:
             GREETING: hello
 `
 
+// newTestCurator returns a Curator for spec, and removes its output directory after the test.
+// ldev keeps that directory on exit, for the service output, but tests shouldn't fill $TMPDIR.
+func newTestCurator(t *testing.T, spec *config.ProjectSpec) *Curator {
+	t.Helper()
+	curator, err := NewCurator(spec, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { os.RemoveAll(curator.OutputDirectory()) })
+	return curator
+}
+
 // startedCurator runs the services of a Projectfile, without the collector.
 func startedCurator(t *testing.T) (*Curator, string) {
 	t.Helper()
@@ -43,8 +53,7 @@ func startedCurator(t *testing.T) (*Curator, string) {
 
 	spec, err := config.ReadProjectfile(path)
 	require.NoError(t, err)
-	curator, err := NewCurator(spec, nil)
-	require.NoError(t, err)
+	curator := newTestCurator(t, spec)
 	curator.startServices()
 	t.Cleanup(func() { curator.Stop(time.Second, nil) })
 	return curator, path
@@ -280,8 +289,7 @@ func TestServicesGetTheOTLPDefaults(t *testing.T) {
 func TestTheProjectfileCanOverrideTheOTLPDefaults(t *testing.T) {
 	spec := config.ProjectSpecFromServices(t.TempDir(), map[string]string{"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"}, nil)
 	spec.Collector.Receivers = config.CollectorReceivers{Grpc: "5998", Http: "5999"}
-	curator, err := NewCurator(spec, nil)
-	require.NoError(t, err)
+	curator := newTestCurator(t, spec)
 	env := curator.prepareEnvironmentVariables("api", spec.Environment, map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:5999"})
 	assert.Equal(t, "http/protobuf", env["OTEL_EXPORTER_OTLP_PROTOCOL"])
 	assert.Equal(t, "http://localhost:5999", env["OTEL_EXPORTER_OTLP_ENDPOINT"])
@@ -294,8 +302,7 @@ func TestServiceArgumentsKeepTheirQuotes(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("services:\n    api:\n        command: ./args.sh \"hello world\" ''  plain\n"), 0o644))
 	spec, err := config.ReadProjectfile(path)
 	require.NoError(t, err)
-	curator, err := NewCurator(spec, nil)
-	require.NoError(t, err)
+	curator := newTestCurator(t, spec)
 	curator.startServices()
 	t.Cleanup(func() { curator.Stop(time.Second, nil) })
 
