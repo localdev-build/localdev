@@ -1,28 +1,85 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/images/logo-dark.png">
+  <img src=".github/images/logo-light.png" alt="localdev.build" width="242">
+</picture>
+
 # localdev
 
-Localdev provides the developers a way to run a complicated harness without any requirement
-for Kubernetes and/or complicated scripting. It also provides a nice UI for local development 
-utilizing Otel Collector to collect logs and metrics.
+localdev runs all the services of a project from one file, and shows their logs, metrics and traces
+in a web UI on your machine. You don't need Docker, Kubernetes or an account.
 
-## Documentation
+## What it does
 
-The main documentation will be available at [https://docs.localdev.build](https://docs.localdev.build). 
-The content is TBD.
+- Starts every service listed in a `Projectfile` with one command, and stops all of them (and
+  whatever they spawned) on Ctrl-C. Services are also stopped if `ldev` itself is killed.
+- Starts an OpenTelemetry Collector and points your services at it through the standard `OTEL_*`
+  variables, so there's no endpoint to configure in your code.
+- Shows each service's status, and tells you when one crashes and why.
+- Logs: search, filter by service and level, and jump from a log line to its trace.
+- Metrics: gauges, counters, up-down counters, histograms and summaries.
+- Traces: a waterfall across services, span details, and traces cut short by a crash.
+- Lets you edit environment variables, restart a service, and save the changes back to the
+  Projectfile without losing its comments.
 
-## Development documentation
+Telemetry is kept in memory only, with a fixed size, and is gone when `ldev` exits.
 
-The development requires a few steps. The first one is to install an OpenTelemetry Collector Builder (OCB)
-to generate the default `localdevcollector`. The same collector is then distributed with the localdev. 
-Read and run the `install.sh` script, this downloads a specific version OCB which works with Localdev.
+## Install
 
-## Code of Conduct
+localdev runs on macOS and Linux, on amd64 and arm64. Windows isn't supported.
 
-Please adhere to the Code of Conduct as outlined in the [CODE OF CONDUCT](./CODE_OF_CONDUCT.md). 
+With Homebrew:
 
-### Extra Third-Party Documentation
+```sh
+brew install localdev-build/tap/ldev
+```
 
- - https://github.com/open-telemetry/opentelemetry-go-contrib/tree/main/bridges
- - https://github.com/open-telemetry/opentelemetry-proto/tree/main/examples
- - https://github.com/open-telemetry/opentelemetry-collector-contrib/blob/main/pkg/stanza/docs/types/parsers.md
+With the install script:
 
-Installing of OpenTelemetry Collector Builder (O)
+```sh
+curl -fsSL https://localdev.build/install.sh | bash
+```
+
+Or download a tarball from the [releases page](https://github.com/localdev-build/localdev/releases)
+and put both `ldev` and `localdevcollector` in the same directory on your `PATH`.
+
+## Quickstart
+
+Write a `Projectfile` next to your code:
+
+```yaml
+env:
+    DATABASE_URL: postgres://localhost:5432/app
+services:
+    api:
+        command: ./api/main
+        env:
+            PORT: "8080"
+    worker:
+        command: ./worker/main
+```
+
+Run it:
+
+```sh
+ldev Projectfile
+```
+
+Then open http://localhost:2345.
+
+Services run from the Projectfile's directory. To show up in the UI, they need an OpenTelemetry SDK
+that exports OTLP. `ldev` sets `OTEL_EXPORTER_OTLP_ENDPOINT` and `service.name` for each of them.
+
+The [documentation](https://docs.localdev.build) has a complete walkthrough, the Projectfile
+reference, and examples for Go, Python and Node.js. There are also example projects in
+[`tests/`](./tests).
+
+## Contributing
+
+See [CONTRIBUTING.md](./CONTRIBUTING.md) to build localdev from source and run the tests. To report
+a security issue, follow [SECURITY.md](./SECURITY.md) instead of opening an issue.
+
+Everyone taking part is expected to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
+
+## Licence
+
+localdev is licensed under the [GNU General Public License v3.0](./LICENSE).

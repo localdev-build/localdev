@@ -1,0 +1,67 @@
+name: Bug report
+description: Something doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this. For security problems, please follow [SECURITY.md](https://github.com/localdev-build/localdev/blob/main/SECURITY.md) instead.
+
+        Remove passwords, tokens and other secrets from anything you paste here.
+  - type: input
+    id: version
+    attributes:
+      label: ldev version
+      description: The output of `ldev -version`.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Operating system and architecture
+      placeholder: macOS 15.4 arm64
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install localdev?
+      options:
+        - Homebrew
+        - Install script
+        - Release tarball
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Steps to reproduce it, if you have them.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: projectfile
+    attributes:
+      label: Projectfile
+      description: The smallest Projectfile that shows the problem.
+      render: yaml
+  - type: textarea
+    id: output
+    attributes:
+      label: Output of `ldev -verbose`
+      description: Run `ldev -verbose <Projectfile>` and paste what it prints.
+      render: shell
+  - type: input
+    id: sdk
+    attributes:
+      label: Language and OpenTelemetry SDK version
+      description: If the problem is about logs, metrics or traces from your service.
+      placeholder: Python 3.13, opentelemetry-sdk 1.45.2

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://docs.localdev.build
+    about: Installation, the Projectfile reference and troubleshooting.
+  - name: Report a security problem
+    url: https://github.com/localdev-build/localdev/security/advisories/new
+    about: Please report vulnerabilities privately, not in a public issue.
