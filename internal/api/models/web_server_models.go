@@ -75,7 +75,10 @@ type ServiceOutputResponse struct {
 	Truncated bool `json:"truncated"`
 }
 
+// HealthResponse answers /api/health.
 type HealthResponse struct {
+	// Version is ldev's version, like 0.1.0.
+	Version string `json:"version"`
 }
 
 func WriteResponse(writer http.ResponseWriter, httpCode int, response any) {

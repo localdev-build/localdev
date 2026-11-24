@@ -40,7 +40,7 @@ func TestIsAllowedHost(t *testing.T) {
 func TestWebServerSecurityHeaders(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := NewWebServer(ctx, "localhost:2345", nil, embed.FS{}, nil)
+	server := NewWebServer(ctx, "test", "localhost:2345", nil, embed.FS{}, nil)
 
 	t.Run("no CORS headers for cross-origin requests", func(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, "http://localhost:2345/api/health", nil)

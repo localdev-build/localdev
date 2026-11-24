@@ -137,7 +137,7 @@ func run() int {
 		}
 	}()
 
-	server := api.NewWebServer(serveCtx, config.Opts.ServerAddress, searchEngine, staticFiles, curator)
+	server := api.NewWebServer(serveCtx, localdevVersion, config.Opts.ServerAddress, searchEngine, staticFiles, curator)
 	go func() {
 		log.Debug().Msgf("webserver listens at %s", config.Opts.ServerAddress)
 		if err := server.Serve(webListener); err != nil {

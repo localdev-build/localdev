@@ -58,6 +58,8 @@ type manager interface {
 
 // WebServer serves the static files and also the underlying API.
 type WebServer struct {
+	// version is ldev's version, reported by the health endpoint.
+	version      string
 	root         *mux.Router
 	curator      manager
 	searchEngine Searcher
@@ -67,8 +69,9 @@ type WebServer struct {
 	handler http.Handler
 }
 
+// Health reports that ldev is up, and its version.
 func (s *WebServer) Health(writer http.ResponseWriter, _ *http.Request) {
-	apimodels.WriteResponse(writer, http.StatusOK, apimodels.HealthResponse{})
+	apimodels.WriteResponse(writer, http.StatusOK, apimodels.HealthResponse{Version: s.version})
 }
 
 // webServerShutdownTimeout bounds how long shutdown waits for open requests.
@@ -83,9 +86,9 @@ const (
 )
 
 // NewWebServer creates a new instance of WebServer providing HTTP API.
-func NewWebServer(ctx context.Context, serverAddress string, searchEngine Searcher, staticFiles embed.FS, curator manager) *WebServer {
+func NewWebServer(ctx context.Context, version, serverAddress string, searchEngine Searcher, staticFiles embed.FS, curator manager) *WebServer {
 	rootMux := mux.NewRouter()
-	result := &WebServer{searchEngine: searchEngine, curator: curator, staticFiles: staticFiles}
+	result := &WebServer{version: version, searchEngine: searchEngine, curator: curator, staticFiles: staticFiles}
 	result.server = &http.Server{
 		Addr:         serverAddress,
 		WriteTimeout: time.Second * 15,
@@ -148,7 +151,6 @@ func (s *WebServer) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 // GetCollectorInfo returns all information relating to localdev's OTel collector.
 func (s *WebServer) GetCollectorInfo(writer http.ResponseWriter, req *http.Request) {
-	// command := strings.Split(s.curator.ProjectSpec().Collector.Command, " ")
 	collectorSpec := s.curator.CollectorSpec()
 
 	apimodels.WriteResponse(writer, http.StatusOK, apimodels.CollectorInfoResponse{

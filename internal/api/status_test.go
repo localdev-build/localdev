@@ -22,11 +22,22 @@ type fakeCurator struct {
 	pastRuns  map[string][]project.BinaryStatus
 	// environmentErr is what the environment and restart methods return.
 	environmentErr error
+	// spec, collectorSpec, startedAt and environment are what the matching methods return; a nil
+	// spec is an empty project.
+	spec          *config.ProjectSpec
+	collectorSpec project.CollectorSpec
+	startedAt     time.Time
+	environment   project.EnvironmentState
 }
 
-func (f fakeCurator) ProjectSpec() *config.ProjectSpec                 { return &config.ProjectSpec{} }
-func (f fakeCurator) CollectorSpec() project.CollectorSpec             { return project.CollectorSpec{} }
-func (f fakeCurator) StartedAt() time.Time                             { return time.Time{} }
+func (f fakeCurator) ProjectSpec() *config.ProjectSpec {
+	if f.spec == nil {
+		return &config.ProjectSpec{}
+	}
+	return f.spec
+}
+func (f fakeCurator) CollectorSpec() project.CollectorSpec             { return f.collectorSpec }
+func (f fakeCurator) StartedAt() time.Time                             { return f.startedAt }
 func (f fakeCurator) ServiceStatuses() map[string]project.BinaryStatus { return f.services }
 func (f fakeCurator) CollectorStatus() project.BinaryStatus            { return f.collector }
 func (f fakeCurator) ServiceOutput(name string, stream project.OutputStream, maxLines int) (project.ServiceOutput, error) {
@@ -42,7 +53,7 @@ func (f fakeCurator) ServiceOutput(name string, stream project.OutputStream, max
 }
 
 func (f fakeCurator) PastServiceRuns() map[string][]project.BinaryStatus { return f.pastRuns }
-func (f fakeCurator) EnvironmentState() project.EnvironmentState         { return project.EnvironmentState{} }
+func (f fakeCurator) EnvironmentState() project.EnvironmentState         { return f.environment }
 func (f fakeCurator) SetSharedEnvironment(map[string]string) error       { return f.environmentErr }
 func (f fakeCurator) SetServiceEnvironment(string, map[string]string) error {
 	return f.environmentErr
@@ -68,7 +79,7 @@ func TestGetProjectStatus(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := NewWebServer(ctx, "localhost:2345", nil, embed.FS{}, curator)
+	server := NewWebServer(ctx, "test", "localhost:2345", nil, embed.FS{}, curator)
 
 	req := httptest.NewRequest(http.MethodGet, "http://localhost:2345/api/project/status", nil)
 	rec := httptest.NewRecorder()

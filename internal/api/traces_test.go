@@ -85,7 +85,7 @@ func newTracesTestServer(t *testing.T) (*WebServer, time.Time) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return NewWebServer(ctx, "localhost:2345", search.NewEngine(s), embed.FS{}, nil), t0
+	return NewWebServer(ctx, "test", "localhost:2345", search.NewEngine(s), embed.FS{}, nil), t0
 }
 
 func TestListTracesEndpoint(t *testing.T) {
@@ -203,7 +203,7 @@ func TestTracesReportServiceCrashes(t *testing.T) {
 	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	server := NewWebServer(ctx, "localhost:2345", search.NewEngine(s), embed.FS{}, curator)
+	server := NewWebServer(ctx, "test", "localhost:2345", search.NewEngine(s), embed.FS{}, curator)
 
 	want := map[string]any{"service": "worker", "at": t0.Add(25 * time.Second).Format(time.RFC3339), "crashed": true, "reason": "exit status 3"}
 

@@ -18,7 +18,7 @@ func environmentServer(t *testing.T, curator fakeCurator) *WebServer {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return NewWebServer(ctx, "localhost:2345", nil, embed.FS{}, curator)
+	return NewWebServer(ctx, "test", "localhost:2345", nil, embed.FS{}, curator)
 }
 
 func localRequest(method, path, body string) *http.Request {

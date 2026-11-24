@@ -61,7 +61,7 @@ func newMetricsTestServer(t *testing.T) (*WebServer, time.Time) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return NewWebServer(ctx, "localhost:2345", search.NewEngine(s), embed.FS{}, nil), t0
+	return NewWebServer(ctx, "test", "localhost:2345", search.NewEngine(s), embed.FS{}, nil), t0
 }
 
 func get(t *testing.T, server *WebServer, path string, query url.Values) *httptest.ResponseRecorder {

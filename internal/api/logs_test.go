@@ -51,7 +51,7 @@ func newLogsTestServer(t *testing.T) *WebServer {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	return NewWebServer(ctx, "localhost:2345", search.NewEngine(s), embed.FS{}, curator)
+	return NewWebServer(ctx, "test", "localhost:2345", search.NewEngine(s), embed.FS{}, curator)
 }
 
 type logsBody struct {
