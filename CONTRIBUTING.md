@@ -77,8 +77,8 @@ go test -race ./...
 (cd frontend && npm run lint && npm run build)
 ```
 
-CI runs the Go tests, the frontend lint and build, and builds `ldev` for Linux and macOS on amd64
-and arm64.
+CI checks the Go formatting, runs `go vet` and the Go tests with `-race` on Linux and macOS, lints and
+builds the frontend, and builds `ldev` for Linux and macOS on amd64 and arm64.
 
 ## Where things are
 

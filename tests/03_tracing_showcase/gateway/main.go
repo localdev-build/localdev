@@ -75,7 +75,9 @@ func checkout(w http.ResponseWriter, r *http.Request) {
 	var reserveStatus, orderStatus int
 	var reserveBody, orderBody []byte
 	var reserveErr, orderErr error
-	wg.Go(func() { reserveStatus, reserveBody, reserveErr = call(ctx, http.MethodPost, inventoryURL+"/reserve"+params) })
+	wg.Go(func() {
+		reserveStatus, reserveBody, reserveErr = call(ctx, http.MethodPost, inventoryURL+"/reserve"+params)
+	})
 	wg.Go(func() { orderStatus, orderBody, orderErr = call(ctx, http.MethodPost, ordersURL+"/orders"+params) })
 	wg.Wait()
 
