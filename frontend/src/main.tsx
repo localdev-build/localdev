@@ -1,4 +1,4 @@
-import { StrictMode } from 'react'
+import { StrictMode, lazy } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/inter'
 import './index.css'
@@ -6,9 +6,11 @@ import App from './App.tsx'
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router'
 import Logs from './pages/Logs.tsx'
 import ProjectHomepage from './pages/ProjectHomepage.tsx'
-import Metrics from './pages/Metrics.tsx'
-import Traces from './pages/Traces.tsx'
 import HomePage from './pages/Home.tsx'
+
+// Metrics (with its charting library) and Traces are the largest pages; they load when first opened.
+const Metrics = lazy(() => import('./pages/Metrics.tsx'))
+const Traces = lazy(() => import('./pages/Traces.tsx'))
 
 
 createRoot(document.getElementById('root')!).render(
