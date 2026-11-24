@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -26,15 +27,20 @@ import (
 var staticFiles embed.FS
 
 //go:embed VERSION
-var localdevVersion string
+var versionFile string
+
+// localdevVersion is the version, without the newline the VERSION file ends with.
+var localdevVersion = strings.TrimSpace(versionFile)
 
 // shutdownGrace is how long services get to exit after SIGTERM before they are killed.
 const shutdownGrace = 5 * time.Second
 
-func printIntro(serverURL string) {
+func printIntro(serverURL, outputDirectory string) {
 	fmt.Println()
 	fmt.Printf("    localdev v%s\n", localdevVersion)
-	fmt.Printf("\tWeb server: http://%s\n", serverURL)
+	fmt.Println()
+	fmt.Printf("\tWeb server:     http://%s\n", serverURL)
+	fmt.Printf("\tService output: %s\n", outputDirectory)
 	fmt.Println()
 }
 
@@ -71,7 +77,8 @@ func run() int {
 	}
 	projectfile, err := config.ReadProjectfile(projectfilePath)
 	if err != nil {
-		log.Error().Err(err).Msg("could not read the Projectfile")
+		// Printed as it is: the errors can include an example spanning several lines.
+		fmt.Fprintf(os.Stderr, "ldev: %s: %v\n", config.Opts.Projectfile, err)
 		return 1
 	}
 
@@ -143,7 +150,7 @@ func run() int {
 		log.Error().Err(err).Msg("could not start the project")
 		exitCode = 1
 	} else {
-		printIntro(config.Opts.ServerAddress)
+		printIntro(config.Opts.ServerAddress, curator.OutputDirectory())
 
 		select {
 		case sig := <-signals:
