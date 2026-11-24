@@ -1,4 +1,33 @@
-ocb
+# Build outputs: ./build.sh, ./build-collector.sh and the OpenTelemetry Collector Builder
+# that ./install.sh downloads.
+/ocb
 bin/
 build/*
 !build/.gitkeep
+collector/localdevcollector
+dist/
+
+# Frontend dependencies and caches
+node_modules/
+*.tsbuildinfo
+.vite/
+.eslintcache
+
+# Test and profiling outputs
+coverage.out
+*.coverprofile
+*.test
+*.prof
+
+# Local settings and secrets
+.env
+.env.*
+.claude/settings.local.json
+
+# Editors and operating systems
+.idea/
+.vscode/
+.zed/
+*.swp
+*~
+.DS_Store
