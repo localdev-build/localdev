@@ -31,11 +31,6 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: build
-          path: build/
-
   test:
     name: Test Backend (${{ matrix.os }})
     # ldev runs on macOS and Linux, and manages processes differently on each.
@@ -68,69 +63,89 @@ jobs:
       - name: Run tests
         run: go test -race ./...
 
-  backend:
-    name: Build Backend (${{ matrix.goos }}/${{ matrix.goarch }})
+  collector-sources:
+    name: Check the collector sources
     runs-on: ubuntu-latest
-    needs: [frontend, test]
-    strategy:
-      matrix:
-        include:
-          - goos: linux
-            goarch: amd64
-          - goos: linux
-            goarch: arm64
-          - goos: darwin
-            goarch: amd64
-          - goos: darwin
-            goarch: arm64
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/setup-go@v7
         with:
+          go-version-file: collector/go.mod
+
+      # Releases build collector/ as committed, so it must be what OCB generates from
+      # builder-config.yaml. If this fails: ./scripts/install-ocb.sh && ./build-collector.sh, then
+      # commit collector/.
+      - name: Regenerate collector/ with OCB
+        run: |
+          ./scripts/install-ocb.sh
+          ./ocb --config builder-config.yaml --skip-compilation
+          if ! git diff --exit-code --stat -- collector/; then
+            echo "::error::collector/ differs from what OCB $(cat OTELCOLLECTOR_VERSION) generates; regenerate and commit it."
+            exit 1
+          fi
+
+  # Builds what a release would (.goreleaser.yaml), without publishing it.
+  snapshot:
+    name: Build release snapshot
+    runs-on: ubuntu-latest
+    needs: [frontend, test]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
           go-version-file: go.mod
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/setup-node@v7
         with:
-          name: build
-          path: build/
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Otel Collector Builder version
-        run: |
-          cat ./OTELCOLLECTOR_VERSION
-          echo "OCB_VERSION=$(cat ./OTELCOLLECTOR_VERSION)" >> $GITHUB_ENV
-
-      # OCB runs on the runner (linux/amd64), so always download the runner's build.
-      # It cross-compiles the collector for the target via the GOOS/GOARCH env below.
-      - name: Download Otel Collector Builder
-        run: |
-          curl --proto '=https' --tlsv1.2 -fL -o ocb \
-          "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/cmd%2Fbuilder%2Fv${{env.OCB_VERSION}}/ocb_${{env.OCB_VERSION}}_linux_amd64"
-          chmod +x ocb
-
-      - name: Build Otel Collector binary
+      - uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: "~> v2"
+          args: release --snapshot --clean --skip=notarize
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: ./build-collector.sh
-
-      - name: Build binary
-        env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
-          CGO_ENABLED: "0"
-        run: go build -o bin/ldev .
-
-      - name: Package and checksum
-        run: |
-          cd bin
-          tar czf ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz ldev localdevcollector
-          sha256sum ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz > ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz.sha256
+          HOMEBREW_TAP_GITHUB_TOKEN: ""
 
       - uses: actions/upload-artifact@v7
         with:
-          name: ldev-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: snapshot
           path: |
-            bin/ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz
-            bin/ldev-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz.sha256
+            dist/*.tar.gz
+            dist/checksums.txt
+            dist/metadata.json
+            dist/homebrew/
+
+  # Installs the snapshot with install.sh, as a user would, and runs it.
+  install-script:
+    name: Install script (${{ matrix.os }})
+    needs: [snapshot]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: snapshot
+          path: dist
+
+      # sh is dash on Ubuntu, so this also checks the script isn't relying on bash.
+      - name: Install with install.sh
+        run: |
+          version="$(python3 -c 'import json; print(json.load(open("dist/metadata.json"))["version"])')"
+          python3 -m http.server 8765 --directory dist >/dev/null 2>&1 &
+          sleep 1
+          LDEV_VERSION="$version" LDEV_DOWNLOAD_URL=http://127.0.0.1:8765 LDEV_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
+          "$RUNNER_TEMP/bin/ldev" -version
+          test -x "$RUNNER_TEMP/bin/localdevcollector"
+          "$RUNNER_TEMP/bin/localdevcollector" --version

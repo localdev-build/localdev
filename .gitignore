@@ -1,11 +1,13 @@
 # Build outputs: ./build.sh, ./build-collector.sh and the OpenTelemetry Collector Builder
-# that ./install.sh downloads.
+# that ./scripts/install-ocb.sh downloads.
 /ocb
 bin/
 build/*
 !build/.gitkeep
 collector/localdevcollector
 dist/
+# Written by scripts/third-party-notices.sh during a release
+/THIRD_PARTY_NOTICES.txt
 
 # Frontend dependencies and caches
 node_modules/

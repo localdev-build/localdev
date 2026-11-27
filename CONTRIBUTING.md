@@ -18,7 +18,7 @@ git clone https://github.com/localdev-build/localdev
 cd localdev
 
 # 1. Download the OpenTelemetry Collector Builder (OCB) into ./ocb
-./install.sh
+./scripts/install-ocb.sh
 
 # 2. Install the UI's dependencies
 (cd frontend && npm ci)
@@ -38,7 +38,7 @@ Open http://localhost:2345.
 
 Some things to know:
 
-- `install.sh` downloads the OCB version in `OTELCOLLECTOR_VERSION`. Run it again when that file
+- `scripts/install-ocb.sh` downloads the OCB version in `OTELCOLLECTOR_VERSION`. Run it again when that file
   changes; an old `./ocb` fails with compile errors.
 - The UI is embedded into `ldev` from `build/`. Run `./build.sh` again to see UI changes in the binary.
 - `ldev` looks for `localdevcollector` next to its own binary, so keep both in `bin/`.
@@ -97,6 +97,28 @@ builds the frontend, and builds `ldev` for Linux and macOS on amd64 and arm64.
 | `tests/` | Example projects |
 
 The HTTP API under `/api` exists for the UI. It isn't documented and can change in any release.
+
+## Releasing
+
+A release is built by [GoReleaser](https://goreleaser.com) from `.goreleaser.yaml`, when a tag is
+pushed (`.github/workflows/release.yml`):
+
+1. Set the version in `VERSION`, e.g. `0.2.0`.
+2. Add a `## [0.2.0] - <date>` section to `CHANGELOG.md`. It becomes the release notes;
+   `scripts/release-notes.sh 0.2.0` shows what will be used.
+3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`. A tag like `v0.2.0-rc.1`
+   makes a pre-release, which doesn't update Homebrew.
+
+The workflow checks that the tag matches `VERSION`, builds `ldev` and `localdevcollector` for Linux and
+macOS on amd64 and arm64, and publishes `ldev_<version>_<os>_<arch>.tar.gz` with `checksums.txt` and
+the Homebrew cask in `localdev-build/homebrew-tap`.
+
+To build the same archives locally, without publishing: `goreleaser release --snapshot --clean`
+(they land in `dist/`). CI does this on every push, and installs the result with `install.sh`.
+
+`install.sh` at the root is the installer for users. `scripts/` has the tools for developing and
+releasing: `install-ocb.sh` (downloads OCB), `third-party-notices.sh` (the licences packed into each
+archive) and `release-notes.sh`.
 
 ## Pull requests
 

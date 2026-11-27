@@ -27,17 +27,21 @@ Telemetry is kept in memory only, with a fixed size, and is gone when `ldev` exi
 
 localdev runs on macOS and Linux, on amd64 and arm64. Windows isn't supported.
 
-With Homebrew:
+With Homebrew, on macOS:
 
 ```sh
 brew install localdev-build/tap/ldev
 ```
 
-With the install script:
+With the install script, on macOS or Linux:
 
 ```sh
 curl -fsSL https://localdev.build/install.sh | bash
 ```
+
+The script checks the download against the release's checksums, and installs into `/usr/local/bin`,
+or `~/.local/bin` if it can't write there. `LDEV_VERSION=0.1.0` installs a given version, and
+`LDEV_INSTALL_DIR` picks the directory.
 
 Or download a tarball from the [releases page](https://github.com/localdev-build/localdev/releases)
 and put both `ldev` and `localdevcollector` in the same directory on your `PATH`.
