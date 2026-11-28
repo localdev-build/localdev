@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/localdev-build/localdev/internal/project"
 	"github.com/localdev-build/localdev/internal/store"
 )
 
@@ -25,6 +26,17 @@ const (
 	// stopped before reporting it.
 	OKTraces
 )
+
+func (f TraceStatusFilter) String() string {
+	switch f {
+	case ErrorTraces:
+		return "error"
+	case OKTraces:
+		return "ok"
+	default:
+		return ""
+	}
+}
 
 // ListTracesOptions filters the trace list. Zero values don't filter.
 type ListTracesOptions struct {
@@ -54,6 +66,32 @@ type ProcessExit struct {
 	Crashed bool
 	// Reason is how it ended, e.g. "exit status 3" or "signal: killed".
 	Reason string
+}
+
+// ProcessExits lists the service processes that have ended while ldev runs: a crash (non-zero
+// exit, a signal), a clean exit or a restart. current are the services' statuses now; past are
+// the earlier runs of restarted services, by service name.
+func ProcessExits(current map[string]project.BinaryStatus, past map[string][]project.BinaryStatus) []ProcessExit {
+	var exits []ProcessExit
+	add := func(service string, status project.BinaryStatus) {
+		if status.StoppedAt.IsZero() || (status.State != project.CrashedState && status.State != project.StoppedState) {
+			return
+		}
+		exit := ProcessExit{Service: service, At: status.StoppedAt, Crashed: status.State == project.CrashedState, Reason: "exited"}
+		if status.Err != nil {
+			exit.Reason = status.Err.Error()
+		}
+		exits = append(exits, exit)
+	}
+	for service, runs := range past {
+		for _, status := range runs {
+			add(service, status)
+		}
+	}
+	for service, status := range current {
+		add(service, status)
+	}
+	return exits
 }
 
 // TraceEntry is a trace in the list, with the process exits that probably interrupted it.

@@ -20,6 +20,7 @@ import (
 	"github.com/gorilla/mux"
 	apimodels "github.com/localdev-build/localdev/internal/api/models"
 	"github.com/localdev-build/localdev/internal/config"
+	"github.com/localdev-build/localdev/internal/mcp"
 	"github.com/localdev-build/localdev/internal/models"
 	"github.com/localdev-build/localdev/internal/project"
 	"github.com/localdev-build/localdev/internal/search"
@@ -106,6 +107,9 @@ func NewWebServer(ctx context.Context, version, serverAddress string, searchEngi
 			log.Debug().Err(err).Msg("webserver did not shut down cleanly")
 		}
 	}()
+
+	mcpServer := mcp.New(version, curator, searchEngine)
+	rootMux.Handle("/mcp", mcpServer)
 
 	apiMux := rootMux.PathPrefix("/api").Subrouter()
 	apiMux.HandleFunc("/health", result.Health).Methods(http.MethodGet)
@@ -544,32 +548,12 @@ func (s *WebServer) GetTrace(writer http.ResponseWriter, req *http.Request) {
 	apimodels.WriteResponse(writer, http.StatusOK, response)
 }
 
-// processExits lists the service processes that have ended while ldev runs: a crash (non-zero
-// exit, a signal), a clean exit or a restart, including the earlier runs of restarted services.
+// processExits lists the service processes that have ended while ldev runs (search.ProcessExits).
 func (s *WebServer) processExits() []search.ProcessExit {
 	if s.curator == nil {
 		return nil
 	}
-	var exits []search.ProcessExit
-	add := func(service string, status project.BinaryStatus) {
-		if status.StoppedAt.IsZero() || (status.State != project.CrashedState && status.State != project.StoppedState) {
-			return
-		}
-		exit := search.ProcessExit{Service: service, At: status.StoppedAt, Crashed: status.State == project.CrashedState, Reason: "exited"}
-		if status.Err != nil {
-			exit.Reason = status.Err.Error()
-		}
-		exits = append(exits, exit)
-	}
-	for service, runs := range s.curator.PastServiceRuns() {
-		for _, status := range runs {
-			add(service, status)
-		}
-	}
-	for service, status := range s.curator.ServiceStatuses() {
-		add(service, status)
-	}
-	return exits
+	return search.ProcessExits(s.curator.ServiceStatuses(), s.curator.PastServiceRuns())
 }
 
 func toInterruptions(exits []search.ProcessExit) []apimodels.Interruption {

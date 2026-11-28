@@ -233,6 +233,12 @@ func summaryPoints(points []store.MetricPoint) []PointData {
 	return result
 }
 
+// HistogramQuantile estimates the q-quantile (0.95 for p95) of the observations in histogram
+// buckets, as bucketQuantile does for each point; nil if it can't be estimated.
+func HistogramQuantile(q float64, bounds []float64, counts []uint64, min, max *float64) *float64 {
+	return bucketQuantile(q, bounds, counts, min, max)
+}
+
 // bucketQuantile estimates the q-quantile of the observations in histogram buckets, interpolating
 // linearly within the bucket it falls in, like Prometheus' histogram_quantile. min and max, when
 // known, bound the open-ended first and last buckets.
