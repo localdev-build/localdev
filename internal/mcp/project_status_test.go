@@ -52,6 +52,21 @@ worker     crashed  4433  14:00:42 (1h12m32s ago)  15:10:02 (3m12s ago)     exit
 	assert.Equal(t, want, resultText(t, result))
 }
 
+// TestProjectStatusWithOneService checks the count line uses the singular: "1 service", not "1 services".
+func TestProjectStatusWithOneService(t *testing.T) {
+	useUTCAsLocal(t)
+	started := statusNow.Add(-10 * time.Minute)
+	server := newTestServer(fakeProjectReporter{
+		services:  map[string]project.BinaryStatus{"demo": {State: project.RunningState, PID: 4420, PGID: 4420, StartedAt: started}},
+		collector: project.BinaryStatus{State: project.RunningState, PID: 4411, PGID: 4411, StartedAt: started},
+		startedAt: started,
+	})
+
+	result, _, err := server.projectStatus(context.Background(), nil, struct{}{})
+	require.NoError(t, err)
+	assert.Contains(t, resultText(t, result), "\n1 service: 1 running, 0 failed, 0 crashed, 0 stopped\n")
+}
+
 func TestProjectStatusWithoutServicesAndACrashedCollector(t *testing.T) {
 	useUTCAsLocal(t)
 	started := statusNow.Add(-10 * time.Minute)

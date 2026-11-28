@@ -238,7 +238,7 @@ func (s *Server) projectStatus(ctx context.Context, req *mcpsdk.CallToolRequest,
 
 	fmt.Fprintf(writer, "now: %s\n", now.Local().Format("15:04:05 MST"))
 	fmt.Fprintf(writer, "started at: %s (%s ago)\n", clockTime(startedAt, now), elapsedTime(startedAt, now))
-	fmt.Fprintf(writer, "%d services: %d running, %d failed, %d crashed, %d stopped\n", totalCount, runningCount, failedCount, crashedCount, stoppedCount)
+	fmt.Fprintf(writer, "%s: %d running, %d failed, %d crashed, %d stopped\n", countOf(totalCount, "service"), runningCount, failedCount, crashedCount, stoppedCount)
 
 	fmt.Fprintf(writer, "name\tstatus\tPID\tstarted at\tstopped at\tError\n")
 	/*
