@@ -27,6 +27,8 @@ localdev is a tool for your own machine. It has no login and no TLS. With that i
 - Requests with an unexpected `Host` header are refused, which blocks DNS rebinding.
 - Changes (editing variables, saving the Projectfile, restarting services) are only accepted from
   the same machine, and only from localdev's own page.
+- The MCP server at `/mcp`, for coding agents, only reads, never returns environment values, and
+  only accepts requests from the same machine.
 - Variables that change which code a service runs, like `PATH`, `LD_PRELOAD` or `NODE_OPTIONS`,
   can't be set through localdev, neither in the UI nor in a Projectfile.
 
@@ -36,6 +38,8 @@ localdev is a tool for your own machine. It has no login and no TLS. With that i
 - **Secrets are visible.** The UI and API show environment variables, logs and span attributes,
   which often contain passwords and tokens. The UI hides values that look like secrets, but the API
   returns them as they are.
+- **Coding agents see what the tools return.** Logs, span attributes and service output that an agent
+  reads through the MCP server go to its model provider, secrets included.
 - **Listening on other addresses.** With `-server 0.0.0.0:2345`, anyone on your network can read all
   of the above. Changes are still refused from other machines.
 - **Files left behind.** Service output is written to files in the system temp directory, and they

@@ -91,6 +91,7 @@ builds the frontend, and builds `ldev` for Linux and macOS on amd64 and arm64.
 | `internal/store` | In-memory storage for logs, metrics and traces |
 | `internal/search` | Queries over the store |
 | `internal/api` | HTTP API used by the UI |
+| `internal/mcp` | MCP server for coding agents, at `/mcp` |
 | `internal/otelserver` | Receives telemetry from the collector |
 | `collector/`, `builder-config.yaml` | The bundled collector, built with OCB |
 | `frontend/` | The React UI |

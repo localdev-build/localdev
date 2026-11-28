@@ -20,6 +20,7 @@ in a web UI on your machine. You don't need Docker, Kubernetes or an account.
 - Traces: a waterfall across services, span details, and traces cut short by a crash.
 - Lets you edit environment variables, restart a service, and save the changes back to the
   Projectfile without losing its comments.
+- Lets coding agents like Claude Code or Cursor see all of this too, through a built-in MCP server.
 
 Telemetry is kept in memory only, with a fixed size, and is gone when `ldev` exits.
 
@@ -76,6 +77,20 @@ that exports OTLP. `ldev` sets `OTEL_EXPORTER_OTLP_ENDPOINT` and `service.name` 
 The [documentation](https://docs.localdev.build) has a complete walkthrough, the Projectfile
 reference, and examples for Go, Python and Node.js. There are also example projects in
 [`tests/`](./tests).
+
+## Coding agents
+
+While `ldev` runs, it serves an MCP server at `http://localhost:2345/mcp`. A coding agent can use it
+to see which services crashed and why, read their output, and search logs, traces and metrics, so it
+can check its changes against the running project. With Claude Code:
+
+```sh
+claude mcp add --transport http localdev http://localhost:2345/mcp
+```
+
+The tools only read; none of them can change anything. They never return environment values, but
+logs, span attributes and service output go to the model like everything else the tools return, and
+those can contain secrets.
 
 ## Contributing
 

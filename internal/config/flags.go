@@ -37,7 +37,7 @@ func ParseFlagsOrDie() {
 	flags := flag.CommandLine
 	flags.BoolVar(&Opts.Version, "version", false, "Print the version and exit")
 	flags.BoolVar(&Opts.Debug, "verbose", false, "Log what ldev does in detail")
-	flags.StringVar(&Opts.ServerAddress, "server", "localhost:2345", "The address (host:port) of the web UI and its API")
+	flags.StringVar(&Opts.ServerAddress, "server", "localhost:2345", "The address (host:port) of the web UI, its API and the MCP server (/mcp)")
 	flags.StringVar(&Opts.CollectorAddress, "collector-address", "localhost:50000", "The address (host:port) where ldev receives telemetry from the collector")
 	registerStoreSizeFlags(flags, &Opts.StoreSizes)
 	flags.Usage = func() { printUsage(flags.Output(), flags) }

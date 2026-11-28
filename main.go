@@ -40,6 +40,7 @@ func printIntro(serverURL, outputDirectory string) {
 	fmt.Printf("    localdev v%s\n", localdevVersion)
 	fmt.Println()
 	fmt.Printf("\tWeb server:     http://%s\n", serverURL)
+	fmt.Printf("\tMCP server:     http://%s/mcp\n", serverURL)
 	fmt.Printf("\tService output: %s\n", outputDirectory)
 	fmt.Println()
 }
