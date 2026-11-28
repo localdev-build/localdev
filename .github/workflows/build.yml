@@ -148,4 +148,6 @@ jobs:
           LDEV_VERSION="$version" LDEV_DOWNLOAD_URL=http://127.0.0.1:8765 LDEV_INSTALL_DIR="$RUNNER_TEMP/bin" sh install.sh
           "$RUNNER_TEMP/bin/ldev" -version
           test -x "$RUNNER_TEMP/bin/localdevcollector"
-          "$RUNNER_TEMP/bin/localdevcollector" --version
+          # The collector has no --version flag (builder-config.yaml sets no dist.version);
+          # listing its components shows the binary runs on this platform.
+          "$RUNNER_TEMP/bin/localdevcollector" components >/dev/null

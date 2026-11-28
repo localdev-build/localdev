@@ -108,7 +108,8 @@ pushed (`.github/workflows/release.yml`):
 2. Add a `## [0.2.0] - <date>` section to `CHANGELOG.md`. It becomes the release notes;
    `scripts/release-notes.sh 0.2.0` shows what will be used.
 3. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`. A tag like `v0.2.0-rc.1`
-   makes a pre-release, which doesn't update Homebrew.
+   makes a pre-release, which doesn't update Homebrew. It uses the `0.2.0` section of the changelog,
+   unless there's a `## [0.2.0-rc.1]` one.
 
 The workflow checks that the tag matches `VERSION`, builds `ldev` and `localdevcollector` for Linux and
 macOS on amd64 and arm64, and publishes `ldev_<version>_<os>_<arch>.tar.gz` with `checksums.txt` and
