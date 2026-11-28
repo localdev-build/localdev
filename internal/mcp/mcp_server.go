@@ -158,6 +158,7 @@ func New(version string, reporter ProjectReporter, telemetry TelemetrySearcher) 
 		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
 		Description: "Searches the logs that services sent over OpenTelemetry. Use it to find errors (level \"error\")," +
 			" what happened around a failure (since \"5m\"), or everything logged in one request (trace_id from search_traces)." +
+			" When you know which service is involved, filter by it with services: the results are shorter and more relevant." +
 			" Logs arrive up to ~10 s after they're written; if something you expect is missing, wait and search again.",
 	}
 
@@ -166,16 +167,43 @@ func New(version string, reporter ProjectReporter, telemetry TelemetrySearcher) 
 		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
 		Description: "Lists recent requests and jobs (traces): when they started, how long they took, whether they failed." +
 			" Use status \"error\" to find failed requests, including those cut short when a service crashed, then get_trace with a trace_id to see where." +
+			" When you know which service is involved, filter by it with services: the results are shorter and more relevant." +
 			" Spans arrive up to ~10 s after a request; if a trace you expect is missing, wait and search again.",
+	}
+
+	listMetricsTool := &mcpsdk.Tool{
+		Name:        "list_metrics",
+		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
+		Description: "Lists the metrics that services sent over OpenTelemetry: name, type, unit, how many series, which" +
+			" attributes split them into series, and when the last point arrived. Use it to find the service and name" +
+			" for get_metric. When you know which service is involved, filter by it with service. Most SDKs send metrics" +
+			" once a minute, so a new metric can take that long to appear.",
+	}
+
+	getMetricTool := &mcpsdk.Tool{
+		Name:        "get_metric",
+		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
+		Description: "Summarizes one metric over time, per series (one series per combination of attribute values):" +
+			" gauges with their latest, min, average and max; counters with how much they grew and their rate per second;" +
+			" histograms (like request durations) with count, average and p50, p95 and p99. Use list_metrics first for" +
+			" the service and name.",
+	}
+
+	getTraceTool := &mcpsdk.Tool{
+		Name:        "get_trace",
+		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
+		Description: "Shows one trace as a tree of spans: which service did what, when, for how long, and which spans failed," +
+			" with their error messages, attributes and exceptions (stack traces). Use it on a trace_id from search_traces or" +
+			" search_logs to see where a request failed or spent its time.",
 	}
 
 	mcpsdk.AddTool(server, projectStatus, s.projectStatus)
 	mcpsdk.AddTool(server, serviceOutput, s.serviceOutput)
 	mcpsdk.AddTool(server, logSearch, s.searchLogs)
 	mcpsdk.AddTool(server, traceSearch, s.searchTraces)
-	mcpsdk.AddTool(server, getTraceTool(), s.getTrace)
-	mcpsdk.AddTool(server, listMetricsTool(), s.listMetrics)
-	mcpsdk.AddTool(server, getMetricTool(), s.getMetric)
+	mcpsdk.AddTool(server, getTraceTool, s.getTrace)
+	mcpsdk.AddTool(server, listMetricsTool, s.listMetrics)
+	mcpsdk.AddTool(server, getMetricTool, s.getMetric)
 	return s
 }
 

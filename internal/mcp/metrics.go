@@ -46,27 +46,6 @@ type getMetricInput struct {
 	Attributes map[string]any `json:"attributes,omitempty" jsonschema:"only the series with these attribute values, by attribute key"`
 }
 
-func listMetricsTool() *mcpsdk.Tool {
-	return &mcpsdk.Tool{
-		Name:        "list_metrics",
-		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
-		Description: "Lists the metrics that services sent over OpenTelemetry: name, type, unit, how many series, which" +
-			" attributes split them into series, and when the last point arrived. Use it to find the service and name" +
-			" for get_metric. Most SDKs send metrics once a minute, so a new metric can take that long to appear.",
-	}
-}
-
-func getMetricTool() *mcpsdk.Tool {
-	return &mcpsdk.Tool{
-		Name:        "get_metric",
-		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
-		Description: "Summarizes one metric over time, per series (one series per combination of attribute values):" +
-			" gauges with their latest, min, average and max; counters with how much they grew and their rate per second;" +
-			" histograms (like request durations) with count, average and p50, p95 and p99. Use list_metrics first for" +
-			" the service and name.",
-	}
-}
-
 func (s *Server) listMetrics(ctx context.Context, req *mcpsdk.CallToolRequest, input listMetricsInput) (*mcpsdk.CallToolResult, any, error) {
 	metrics := s.telemetrySearcher.ListMetrics(search.ListMetricsOptions{})
 

@@ -38,16 +38,6 @@ type getTraceInput struct {
 	Attributes bool   `json:"attributes,omitempty" jsonschema:"also show the attributes and events of spans that didn't fail (default: only of failed spans)"`
 }
 
-func getTraceTool() *mcpsdk.Tool {
-	return &mcpsdk.Tool{
-		Name:        "get_trace",
-		Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true},
-		Description: "Shows one trace as a tree of spans: which service did what, when, for how long, and which spans failed," +
-			" with their error messages, attributes and exceptions (stack traces). Use it on a trace_id from search_traces or" +
-			" search_logs to see where a request failed or spent its time.",
-	}
-}
-
 func (s *Server) getTrace(ctx context.Context, req *mcpsdk.CallToolRequest, input getTraceInput) (*mcpsdk.CallToolResult, any, error) {
 	if !traceIDPattern.MatchString(input.TraceID) {
 		return nil, nil, fmt.Errorf("invalid trace_id %q: a trace ID is 32 hexadecimal characters, as search_traces and search_logs show it", input.TraceID)
