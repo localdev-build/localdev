@@ -113,7 +113,18 @@ pushed (`.github/workflows/release.yml`):
 
 The workflow checks that the tag matches `VERSION`, builds `ldev` and `localdevcollector` for Linux and
 macOS on amd64 and arm64, and publishes `ldev_<version>_<os>_<arch>.tar.gz` with `checksums.txt` and
-the Homebrew cask in `localdev-build/homebrew-tap`.
+the Homebrew cask. The cask goes to `localdev-build/homebrew-tap` as a pull request from a branch
+`ldev-<version>`, because the tap's `main` only takes pull requests: merge it, and `brew install`
+gets the new version.
+
+After a release (not a release candidate):
+
+- Copy the version's `CHANGELOG.md` section to the top of `changelog.mdx` in the
+  [docs repository](https://github.com/localdev-build/docs), newest first, as
+  `<Update label="0.2.0" description="1 March 2027">…</Update>`, with its `###` headings as `##`.
+- Run the Pages workflow of the [landing page](https://github.com/localdev-build/localdev-landing-page)
+  (**Actions → Pages → Run workflow**), so `https://localdev.build/install.sh` serves the new
+  release's `install.sh` straight away instead of after the next daily run.
 
 To build the same archives locally, without publishing: `goreleaser release --snapshot --clean`
 (they land in `dist/`). CI does this on every push, and installs the result with `install.sh`.
@@ -127,7 +138,7 @@ archive) and `release-notes.sh`.
 - Keep each pull request to one change, and explain why it's needed.
 - Add or update tests for code changes.
 - Add screenshots for UI changes.
-- If the change affects how localdev behaves for users, say so in the description, so the docs can
+- If the change affects how Localdev behaves for users, say so in the description, so the docs can
   be updated.
 
 By contributing, you agree that your contribution is licensed under the

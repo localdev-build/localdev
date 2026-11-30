@@ -1,10 +1,10 @@
 # Code of Conduct
 
-We want working on localdev to be pleasant and useful for everyone, whatever their experience or
+We want working on Localdev to be pleasant and useful for everyone, whatever their experience or
 background.
 
 This applies to everything around the project: issues, pull requests, discussions, the docs repo,
-and any other place where you speak for localdev.
+and any other place where you speak for Localdev.
 
 ## What we expect
 

@@ -15,22 +15,22 @@ the release notes, tell us the name to use.
 
 ## Supported versions
 
-Only the latest release gets security fixes. While localdev is at 0.x, fixes aren't backported to
+Only the latest release gets security fixes. While Localdev is at 0.x, fixes aren't backported to
 older releases.
 
-## What localdev protects against
+## What Localdev protects against
 
-localdev is a tool for your own machine. It has no login and no TLS. With that in mind:
+Localdev is a tool for your own machine. It has no login and no TLS. With that in mind:
 
 - The UI and API listen on `localhost:2345` by default.
 - The API sends no CORS headers, so other websites you visit can't read from it.
 - Requests with an unexpected `Host` header are refused, which blocks DNS rebinding.
 - Changes (editing variables, saving the Projectfile, restarting services) are only accepted from
-  the same machine, and only from localdev's own page.
+  the same machine, and only from Localdev's own page.
 - The MCP server at `/mcp`, for coding agents, only reads, never returns environment values, and
   only accepts requests from the same machine.
 - Variables that change which code a service runs, like `PATH`, `LD_PRELOAD` or `NODE_OPTIONS`,
-  can't be set through localdev, neither in the UI nor in a Projectfile.
+  can't be set through Localdev, neither in the UI nor in a Projectfile.
 
 ## What's out of scope
 

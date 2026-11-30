@@ -97,19 +97,21 @@ homebrew_casks:
     description: Runs your services locally and shows their logs, metrics and traces
     directory: Casks
     skip_upload: auto
+    # The tap's main branch only takes pull requests: the release pushes the cask to a branch
+    # ldev-<version> and opens a pull request to main, to merge by hand. brew install gets the
+    # new version once it's merged.
     repository:
       owner: localdev-build
       name: homebrew-tap
+      branch: "ldev-{{ .Version }}"
       token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+      pull_request:
+        enabled: true
+        base:
+          owner: localdev-build
+          name: homebrew-tap
+          branch: main
     commit_author:
       name: localdev release bot
       email: hi@localdev.build
     commit_msg_template: "ldev {{ .Tag }}"
-    # Until the binaries are notarized, macOS quarantines them and refuses to run them. Remove
-    # this hook once signing works (TODO.md, section 4).
-    hooks:
-      post:
-        install_steps: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/ldev", "#{staged_path}/localdevcollector"]
-          end

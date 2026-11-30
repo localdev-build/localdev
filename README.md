@@ -3,9 +3,9 @@
   <img src=".github/images/logo-light.png" alt="localdev.build" width="242">
 </picture>
 
-# localdev
+# Localdev
 
-localdev runs all the services of a project from one file, and shows their logs, metrics and traces
+Localdev runs all the services of a project from one file, and shows their logs, metrics and traces
 in a web UI on your machine. You don't need Docker, Kubernetes or an account.
 
 ## What it does
@@ -26,7 +26,7 @@ Telemetry is kept in memory only, with a fixed size, and is gone when `ldev` exi
 
 ## Install
 
-localdev runs on macOS and Linux, on amd64 and arm64. Windows isn't supported.
+Localdev runs on macOS and Linux, on amd64 and arm64. Windows isn't supported natively.
 
 With Homebrew, on macOS:
 
@@ -37,7 +37,7 @@ brew install localdev-build/tap/ldev
 With the install script, on macOS or Linux:
 
 ```sh
-curl -fsSL https://localdev.build/install.sh | bash
+curl -fsSL https://localdev.build/install.sh | sh
 ```
 
 The script checks the download against the release's checksums, and installs into `/usr/local/bin`,
@@ -46,6 +46,9 @@ or `~/.local/bin` if it can't write there. `LDEV_VERSION=0.1.0` installs a given
 
 Or download a tarball from the [releases page](https://github.com/localdev-build/localdev/releases)
 and put both `ldev` and `localdevcollector` in the same directory on your `PATH`.
+
+Upgrading, uninstalling and WSL2: see the
+[installation guide](https://docs.localdev.build/installation).
 
 ## Quickstart
 
@@ -85,20 +88,29 @@ to see which services crashed and why, read their output, and search logs, trace
 can check its changes against the running project. With Claude Code:
 
 ```sh
-claude mcp add --transport http localdev http://localhost:2345/mcp
+claude mcp add --scope project --transport http localdev http://localhost:2345/mcp
 ```
+
+`--scope project` saves it in `.mcp.json`: commit that next to your Projectfile, and everyone on the
+project gets it.
 
 The tools only read; none of them can change anything. They never return environment values, but
 logs, span attributes and service output go to the model like everything else the tools return, and
 those can contain secrets.
 
+## Community
+
+Questions, ideas or something to show? Join us on
+[Slack](https://join.slack.com/t/localdevbuild/shared_invite/zt-4inwb7uqb-TwC7kQtchmFWqBtqUEaQ1g).
+Bugs and feature requests go in [GitHub issues](https://github.com/localdev-build/localdev/issues).
+
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) to build localdev from source and run the tests. To report
+See [CONTRIBUTING.md](./CONTRIBUTING.md) to build Localdev from source and run the tests. To report
 a security issue, follow [SECURITY.md](./SECURITY.md) instead of opening an issue.
 
 Everyone taking part is expected to follow the [Code of Conduct](./CODE_OF_CONDUCT.md).
 
 ## Licence
 
-localdev is licensed under the [GNU General Public License v3.0](./LICENSE).
+Localdev is licensed under the [GNU General Public License v3.0](./LICENSE).

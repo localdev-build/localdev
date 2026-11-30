@@ -33,3 +33,9 @@ coverage.out
 *.swp
 *~
 .DS_Store
+
+# Signing keys and certificates (Apple Developer ID .p12, App Store Connect .p8). Never commit them.
+*.p12
+*.p8
+*.cer
+*.certSigningRequest

@@ -1,7 +1,7 @@
 # Changelog
 
-All notable changes to localdev. The format follows [Keep a Changelog](https://keepachangelog.com),
-and versions follow [Semantic Versioning](https://semver.org). While localdev is at 0.x, a minor
+All notable changes to Localdev. The format follows [Keep a Changelog](https://keepachangelog.com),
+and versions follow [Semantic Versioning](https://semver.org). While Localdev is at 0.x, a minor
 version can change how things work.
 
 ## [0.1.0] - 2026-12-01
@@ -28,7 +28,7 @@ The first public release.
   can check service status and output, and search logs, traces and metrics. Its seven tools only read.
 - Configurable memory limits for logs, metric points and trace spans: the Projectfile's `store`
   section, `LDEV_STORE_*` variables or `-store-*` flags.
-- Several projects at once: `-server` and `-collector-address` move ldev, and `collector.receivers`
+- Several projects at once: `-server` and `-collector-address` move Localdev, and `collector.receivers`
   moves the collector's ports.
 - A custom collector, built with OCB 0.165.0 or later, can replace the bundled one through
   `collector.command`.
@@ -43,7 +43,7 @@ The first public release.
 - Changes (editing variables, saving the Projectfile, restarting services) and MCP requests are only
   accepted from the same machine, and not from other websites' pages.
 - Variables that change which code a service runs, like `PATH`, `LD_PRELOAD` or `NODE_OPTIONS`, can't
-  be set through localdev. A Projectfile that sets one doesn't start.
+  be set through Localdev. A Projectfile that sets one doesn't start.
 - The MCP tools never return environment values. Logs, span attributes and service output that an
   agent reads go to its model provider, so they can carry secrets there.
 

@@ -11,7 +11,7 @@ body:
   - type: input
     id: version
     attributes:
-      label: ldev version
+      label: Localdev version
       description: The output of `ldev -version`.
       placeholder: 0.1.0
     validations:
@@ -26,7 +26,7 @@ body:
   - type: dropdown
     id: install
     attributes:
-      label: How did you install localdev?
+      label: How did you install Localdev?
       options:
         - Homebrew
         - Install script
